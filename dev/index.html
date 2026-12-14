@@ -56,7 +56,7 @@
   <section><h2>CANVAS</h2><div class="row" data-card="centauri-canvas-card"
     data-scns="printing:4 bandejas (A3 en uso; A4 vacía),canvasoff:CANVAS no conectada,nodata:Sin datos (prefix mal)"></div></section>
   <section><h2>Impresión</h2><div class="row" data-card="centauri-impresion-card"
-    data-scns="printing:Imprimiendo,paused:En pausa,error:Error,manana:Acaba mañana,dias:Acaba dentro de 3 días,offline:Desconectada,nodata:Sin datos (prefix mal)"></div></section>
+    data-scns="printing:Imprimiendo,paused:En pausa,error:Error,fallo:La orden falla (callService rechaza),manana:Acaba mañana,dias:Acaba dentro de 3 días,idle:En reposo (la tarjeta se oculta: aquí no debe verse nada),idleshow:En reposo con show_idle: true,offline:Desconectada,nodata:Sin datos (prefix mal)"></div></section>
 </main>
 
 <script>
@@ -70,12 +70,17 @@ customElements.define("ha-card", class extends HTMLElement {
   }
 });
 customElements.define("ha-icon", class extends HTMLElement {
-  constructor() {
-    super();
-    this.attachShadow({ mode: "open" }).innerHTML = `<style>:host { display: inline-flex; vertical-align: middle; flex: none;
+  static get observedAttributes() { return ["icon"]; }
+  constructor() { super(); this.attachShadow({ mode: "open" }); }
+  connectedCallback() { this._draw(); }
+  attributeChangedCallback() { this._draw(); }
+  _draw() {
+    // Marcador: cuadradito; los iconos «-off» llevan además una raya diagonal
+    const off = (this.getAttribute("icon") || "").includes("-off");
+    this.shadowRoot.innerHTML = `<style>:host { display: inline-flex; vertical-align: middle; flex: none;
       width: var(--mdc-icon-size, 24px); height: var(--mdc-icon-size, 24px); } svg { width: 100%; height: 100%; }</style>
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="2" opacity=".6"/>
-      <circle cx="12" cy="12" r="2.5" fill="currentColor" opacity=".6"/></svg>`;
+      <circle cx="12" cy="12" r="2.5" fill="currentColor" opacity=".6"/>${off ? '<path d="M3 3 21 21" stroke="currentColor" stroke-width="2.2"/>' : ""}</svg>`;
   }
 });
 
@@ -179,6 +184,8 @@ const SCN = {
                    [`sensor.${P}_end_time`]: S(at(1, 9, 15).toISOString(), { device_class: "timestamp" }) }),
   dias: () => ({ ...printing(), [`sensor.${P}_remaining_print_time`]: S(String(minsTo(3, 11, 40)), { unit_of_measurement: "min" }),
                  [`sensor.${P}_end_time`]: S(at(3, 11, 40).toISOString(), { device_class: "timestamp" }) }),
+  fallo: printing,
+  idleshow: () => ({ ...printing(), ...idleOver() }),
   canvasoff: () => ({ ...printing(), [`binary_sensor.${P}_canvas_connected`]: S("off") }),
   nodata: () => ({}),
 };
@@ -197,6 +204,7 @@ function makeHass(states, el) {
     },
     callService(domain, service, data) {
       console.log("[hass simulado] callService", domain, service, JSON.stringify(data));
+      if (el.dataset.fail) return Promise.reject(new Error("La impresora no responde"));
       // Simula la respuesta de la impresora un poco después
       const next = { ...hass.states };
       const id = data.entity_id, st = `sensor.${P}_estado_de_impresion`;
@@ -223,7 +231,8 @@ document.querySelectorAll("[data-card]").forEach((row) => {
     const el = document.createElement(row.dataset.card);
     box.appendChild(el);
     row.appendChild(box);
-    el.setConfig({ prefix: scn === "nodata" ? "otra_impresora" : P });
+    if (scn === "fallo") el.dataset.fail = "1";
+    el.setConfig({ prefix: scn === "nodata" ? "otra_impresora" : P, ...(scn === "idleshow" ? { show_idle: true } : {}) });
     el.hass = makeHass(SCN[scn](), el);
   }
 });

@@ -29,6 +29,7 @@ Todas son opcionales y valen para las tres tarjetas.
 | `prefix` | `oficina_centauri_carbon_2` | Parte común de los `entity_id` de la impresora: `sensor.<prefix>_estado_de_impresion`, etc. |
 | `entities` | — | Cambia entidades sueltas: `{ clave: entity_id }`. Claves: `status`, `machine`, `progress`, `remaining`, `elapsed`, `end`, `layer`, `layers`, `file`, `error`, `reason`, `nozzle`, `nozzleTarget`, `bed`, `bedTarget`, `box`, `online`, `camera`, `light`, `cover`, `filament`, `canvas`, `activeTray`, `pause`, `resume`, `stop` y, por bandeja (1–4), `aNColor`, `aNName` y `aNType`. |
 | `title` | `Centauri Carbon 2` | Solo en `centauri-estado-card`: el título de la tarjeta. |
+| `show_idle` | `false` | Solo en `centauri-impresion-card`: sin impresión en marcha, la tarjeta se oculta; con `true` se queda visible y dice «No hay ninguna impresión en marcha». |
 
 ```yaml
 type: custom:centauri-estado-card
@@ -37,7 +38,8 @@ entities:
   camera: camera.otra_camara
 ```
 
-La de impresión conviene mostrarla solo cuando hace falta, con `visibility`:
+La de impresión se oculta sola cuando no hay ninguna impresión en marcha (ni en
+error). Si se prefiere que lo decida el dashboard, se puede usar `visibility`:
 
 ```yaml
 type: custom:centauri-impresion-card
@@ -49,6 +51,12 @@ visibility:
 
 Si la tarjeta no encuentra las entidades, lo dice y nombra la que busca: suele ser
 un `prefix` mal puesto.
+
+**Pendiente de comprobar con filamento cargado:** la bandeja en uso sale de
+`sensor.<prefix>_active_tray_id`, que se lee como 0-basado (`"00"`–`"03"` = A1–A4).
+Cualquier otro valor (`unknown`, `-1`, `255`…) se toma como «ninguna bandeja en
+uso». Si la integración resulta contar desde 1, la tarjeta marcará la bandeja
+siguiente a la real.
 
 ### Servicios de Home Assistant que llama
 
@@ -69,9 +77,8 @@ La cámara se pinta con la tarjeta `picture-entity` de HA (`camera_view: live`).
 ## Desarrollo
 
 `dev/index.html` es una página de pruebas con un `hass` simulado y datos de
-ejemplo: imprimiendo, en pausa, en reposo, error, acaba mañana o dentro de
-varios días, desconectada, CANVAS no
-conectada y sin datos. Se sirve la raíz del repo en local y se abre `/dev/`
+ejemplo: imprimiendo, en pausa, en reposo, error, una orden que falla, acaba
+mañana o dentro de varios días, desconectada, CANVAS no conectada y sin datos. Se sirve la raíz del repo en local y se abre `/dev/`
 (`?tema=oscuro` para el tema oscuro):
 
 ```sh

@@ -67,8 +67,8 @@ const BASE_CSS = `
   ha-card { padding: 16px; display: grid; gap: 14px; color: var(--txt); container-type: inline-size; }
   .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
   .title { font-size: 1.1rem; font-weight: 500; display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chip { font-size: .8125rem; font-weight: 500; padding: 4px 10px; border-radius: 999px; background: var(--soft); color: var(--mut); white-space: nowrap; }
+  .title span { overflow-wrap: anywhere; }
+  .chip { flex-shrink: 0; font-size: .8125rem; font-weight: 500; padding: 4px 10px; border-radius: 999px; background: var(--soft); color: var(--mut); white-space: nowrap; }
   .chip.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ink-ok); }
   .chip.run { background: color-mix(in srgb, var(--acc) 16%, transparent); color: var(--ink-acc); }
   .chip.warn { background: color-mix(in srgb, var(--warn) 22%, transparent); color: var(--ink-warn); }
@@ -81,8 +81,8 @@ const BASE_CSS = `
   code { font-size: .8125rem; overflow-wrap: anywhere; }
   .kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .kpi { border-radius: var(--r); background: var(--soft); padding: 10px 12px; min-width: 0; }
-  .kpi .l { font-size: .8125rem; color: var(--mut2); display: flex; align-items: center; gap: 4px; white-space: nowrap; overflow: hidden; }
-  .kpi .v { font-size: 1.15rem; font-variant-numeric: tabular-nums; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kpi .l { font-size: .8125rem; color: var(--mut2); display: flex; align-items: center; gap: 4px; }
+  .kpi .v { font-size: 1.15rem; font-variant-numeric: tabular-nums; margin-top: 2px; overflow-wrap: anywhere; }
   .kpi .v small { font-size: .8125rem; color: var(--mut2); }
   ha-icon { --mdc-icon-size: 18px; }
   .bar { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--txt) 10%, transparent); overflow: hidden; }
@@ -93,7 +93,7 @@ const BASE_CSS = `
   .btn:hover:not(:disabled) { background: var(--soft); }
   .btn:disabled { opacity: .45; cursor: default; }
   .btn.danger { color: var(--ink-bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
-  .btn.danger.armed { background: var(--bad); color: #fff; border-color: var(--bad); }
+  .btn.danger.armed { --armed: color-mix(in srgb, var(--bad) 80%, #000); background: var(--armed); color: #fff; border-color: var(--armed); }
   button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
   .muted { color: var(--mut); font-size: .875rem; }
   @container (max-width: 400px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -136,6 +136,7 @@ class CentauriBase extends HTMLElement {
     if (u === "s") v /= 60; else if (u === "h") v *= 60; else if (u !== "min") return this.fmt(key);
     v = Math.max(0, Math.round(v));
     if (v < 60) return `${v} min`;
+    if (v >= 1440) { const d = Math.floor(v / 1440), hh = Math.floor((v % 1440) / 60); return hh ? `${d} d ${hh} h` : `${d} d`; }
     const h = Math.floor(v / 60), m = v % 60;
     return m ? `${h} h ${m} min` : `${h} h`;
   }
@@ -211,6 +212,7 @@ class CentauriEstadoCard extends CentauriBase {
     this.$.cam.hidden = !this.has("camera");
     this.$.light.hidden = !this.has("light");
     this.$.light.classList.toggle("on", lightOn);
+    this.$.light.firstElementChild.setAttribute("icon", lightOn ? "mdi:lightbulb" : "mdi:lightbulb-off");
     this.$.light.setAttribute("aria-pressed", String(lightOn));
     this.$.light.setAttribute("aria-label", lightOn ? "Apagar la luz de la cámara" : "Encender la luz de la cámara");
     this.$.light.title = this.$.light.getAttribute("aria-label");
@@ -302,7 +304,10 @@ class CentauriCanvasCard extends CentauriBase {
     this.$.note.innerHTML = on ? "" : `<div class="note"><ha-icon icon="mdi:link-variant-off"></ha-icon>
       <span>La CANVAS no está conectada: lo que se ve puede no estar al día.</span></div>`;
     const activeRaw = this.raw("activeTray");
-    const active = on && !NO_VALUE.includes(activeRaw) ? parseInt(activeRaw, 10) : null;
+    // active_tray_id: "00"–"03" = A1–A4 (se supone 0-basado: pendiente de comprobar con filamento cargado).
+    // Cualquier otro valor (unknown, -1, 255…) = ninguna bandeja en uso.
+    const n = NO_VALUE.includes(activeRaw) ? NaN : Number(activeRaw);
+    const active = on && Number.isInteger(n) && n >= 0 && n <= 3 ? n : null;
     let html = "";
     for (let i = 1; i <= 4; i++) {
       const typeSt = this.st(`a${i}Type`);
@@ -342,7 +347,9 @@ class CentauriImpresionCard extends CentauriBase {
         .thumb ha-icon { --mdc-icon-size: 32px; }
         .file { font-weight: 500; overflow-wrap: anywhere; }
         .pct { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: .875rem; color: var(--mut); margin: 8px 0 6px; }
-        .pct b { color: var(--txt); font-size: 1.25rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+        .pct b { color: var(--txt); font-size: 1.25rem; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .pct span { text-align: right; }
+        @container (max-width: 300px) { .job { grid-template-columns: 64px minmax(0, 1fr); gap: 12px; } .thumb { width: 64px; height: 64px; } }
         .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
         @container (max-width: 560px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
         .confirm { font-size: .875rem; color: var(--ink-bad); margin: -4px 0 0; }
@@ -369,8 +376,8 @@ class CentauriImpresionCard extends CentauriBase {
       this.$ = { chip: q(".chipwrap"), note: q(".notewrap"), body: q(".body"), thumb: q(".thumb"), file: q(".file"), p: q(".p"), lay: q(".lay"),
                  barWrap: q(".bar"), bar: q(".bar > div"), kpis: q(".kpis"), btns: q(".btns"), pause: q(".pause"), resume: q(".resume"),
                  cancel: q(".cancel"), stop: q(".stop"), stopTxt: q(".stop span"), confirm: q(".confirm") };
-      this.$.pause.addEventListener("click", () => this._send("pause", "Pausando…"));
-      this.$.resume.addEventListener("click", () => this._send("resume", "Reanudando…"));
+      this.$.pause.addEventListener("click", () => this._send("pause"));
+      this.$.resume.addEventListener("click", () => this._send("resume"));
       this.$.stop.addEventListener("click", () => this._stop());
       this.$.cancel.addEventListener("click", () => this._disarm());
       root.addEventListener("keydown", (e) => { if (e.key === "Escape" && this._armed) this._disarm(); });
@@ -380,16 +387,31 @@ class CentauriImpresionCard extends CentauriBase {
     const s = this.raw("status");
     if (this._pending && (s !== this._pending.from || Date.now() > this._pending.until)) this._pending = null;
 
-    const show = !this.missing() && !this.offline();
+    if (this._sendError && s !== this._sendError.from) this._sendError = null;
+
+    const connected = !this.missing() && !this.offline();
+    const running = ACTIVE.includes(s) || s === "error" || !!this._pending;
+    // Sin impresión en marcha la tarjeta se oculta (salvo show_idle o vista previa del editor de HA)
+    const idle = connected && !running;
+    const hide = idle && !this._config.show_idle && !this.preview;
+    this.hidden = hide;
+    this.style.display = hide ? "none" : "";
+    const show = connected && !idle;
     this.$.body.hidden = this.$.kpis.hidden = this.$.btns.hidden = !show;
     if (!show) {
-      this.$.note.innerHTML = this.missing() ? this.missingNote() : `<div class="note"><ha-icon icon="mdi:lan-disconnect"></ha-icon>
-        <span>Sin conexión con la impresora.</span></div>`;
+      this.$.note.innerHTML = this.missing() ? this.missingNote()
+        : this.offline() ? `<div class="note"><ha-icon icon="mdi:lan-disconnect"></ha-icon><span>Sin conexión con la impresora.</span></div>`
+        : `<div class="note"><ha-icon icon="mdi:printer-3d-off"></ha-icon><span>No hay ninguna impresión en marcha.</span></div>`;
       this._disarm();
       return;
     }
     const err = this.errorText();
-    this.$.note.innerHTML = err ? `<div class="alert" role="alert"><ha-icon icon="mdi:alert-circle"></ha-icon><span>${this.esc(err)}</span></div>` : "";
+    const VERB = { pause: "pausar", resume: "reanudar", stop: "parar" };
+    const se = this._sendError;
+    this.$.note.innerHTML =
+      (err ? `<div class="alert" role="alert"><ha-icon icon="mdi:alert-circle"></ha-icon><span>${this.esc(err)}</span></div>` : "") +
+      (se ? `<div class="alert" role="alert"><ha-icon icon="mdi:alert-circle"></ha-icon>
+        <span>No se pudo ${VERB[se.key]}: ${this.esc(se.msg)}. Inténtalo de nuevo.</span></div>` : "");
 
     const cover = this.st("cover");
     const pic = cover && !NO_VALUE.includes(cover.state) && cover.attributes.entity_picture;
@@ -415,7 +437,7 @@ class CentauriImpresionCard extends CentauriBase {
     this.$.resume.hidden = !paused || this._armed;
     this.$.cancel.hidden = !this._armed;
     this.$.pause.disabled = !!pend || !active || this.raw("pause") === "unavailable";
-    this.$.resume.disabled = !!pend || this.raw("resume") === "unavailable";
+    this.$.resume.disabled = !!pend || s === "pausing" || this.raw("resume") === "unavailable";
     this.$.pause.lastElementChild.textContent = pend === "pause" ? "Pausando…" : "Pausar";
     this.$.resume.lastElementChild.textContent = pend === "resume" ? "Reanudando…" : "Reanudar";
     const canStop = active || s === "error";   // en error también se puede parar (con confirmación)
@@ -424,13 +446,15 @@ class CentauriImpresionCard extends CentauriBase {
     else if (!this._armed) this.$.stopTxt.textContent = "Parar";
     if (!canStop && this._armed) this._disarm();
   }
-  _send(key, label) {
-    this._pending = { key, from: this.raw("status"), until: Date.now() + 15000 };
+  _send(key) {
+    const from = this.raw("status");
+    this._sendError = null;
+    this._pending = { key, from, until: Date.now() + 15000 };
     this._render();
-    Promise.resolve(this.press(key)).catch((e) => {
+    // El error se guarda en el estado de la tarjeta para que lo pinte _render (y sobreviva a los siguientes)
+    Promise.resolve().then(() => this.press(key)).catch((e) => {
       this._pending = null;
-      this.$.note.innerHTML = `<div class="alert" role="alert"><ha-icon icon="mdi:alert-circle"></ha-icon>
-        <span>No se pudo enviar la orden: ${this.esc(e && e.message ? e.message : e)}</span></div>`;
+      this._sendError = { key, from, msg: String((e && e.message) || e || "error desconocido").replace(/\.$/, "") };
       this._render();
     });
     clearTimeout(this._pt);
@@ -455,10 +479,12 @@ class CentauriImpresionCard extends CentauriBase {
       this._armedAt = Date.now();
       this.$.stop.classList.add("armed");
       this.$.stopTxt.textContent = "Sí, parar";
-      this.$.confirm.textContent = "¿Parar la impresión? No se puede reanudar después.";
+      this.$.confirm.textContent = this.has("file")
+        ? `¿Parar «${this.raw("file")}»? No se puede reanudar después.`
+        : "¿Parar la impresión? No se puede reanudar después.";
       this._t = setTimeout(() => this._disarm(), 6000);
       this._render();
-      this.$.stop.focus();
+      this.$.cancel.focus();   // el foco, en la opción segura
       return;
     }
     if (Date.now() - this._armedAt < 600) return;   // un doble clic no confirma
