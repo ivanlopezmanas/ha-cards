@@ -13,7 +13,7 @@
  * Sin dependencias. Solo llama a servicios de HA: light.toggle y button.press (ver README).
  */
 
-const CENTAURI_VERSION = "0.1.0";
+const CENTAURI_VERSION = "0.2.0";
 
 const ENT = {
   status: "sensor.{p}_estado_de_impresion",
@@ -42,6 +42,8 @@ const ENT = {
   pause: "button.{p}_pause_print",
   resume: "button.{p}_resume_print",
   stop: "button.{p}_stop_print",
+  ip: "sensor.{p}_ip_address",
+  usb: "binary_sensor.{p}_usb_disk_status",
 };
 for (let i = 1; i <= 4; i++) {
   ENT[`a${i}Color`] = `sensor.{p}_a${i}_color`;
@@ -148,15 +150,17 @@ class CentauriBase extends HTMLElement {
     return `<div class="note"><ha-icon icon="mdi:help-circle-outline"></ha-icon><span>No encuentro <code>${this.esc(this.id("status"))}</code>.
       Revisa la opción <code>prefix</code> de la tarjeta.</span></div>`;
   }
+  /* Texto del estado; «idle» se lee mejor como «Lista» que como el «Inactivo» de HA */
+  statusText(fallback = "—") { return this.raw("status") === "idle" ? "Lista" : this.fmt("status", fallback); }
   statusChip() {
     const s = this.raw("status");
     if (this.missing()) return `<span class="chip">Sin datos</span>`;
     if (this.offline()) return `<span class="chip bad">Desconectada</span>`;
-    if (s === "error") return `<span class="chip bad">${this.esc(this.fmt("status"))}</span>`;
-    if (PAUSED.includes(s)) return `<span class="chip warn">${this.esc(this.fmt("status"))}</span>`;
-    if (ACTIVE.includes(s)) return `<span class="chip run">${this.esc(this.fmt("status"))}</span>`;
-    if (s === "complete") return `<span class="chip ok">${this.esc(this.fmt("status"))}</span>`;
-    return `<span class="chip">${this.esc(this.fmt("status", "Sin datos"))}</span>`;
+    if (s === "error") return `<span class="chip bad">${this.esc(this.statusText())}</span>`;
+    if (PAUSED.includes(s)) return `<span class="chip warn">${this.esc(this.statusText())}</span>`;
+    if (ACTIVE.includes(s)) return `<span class="chip run">${this.esc(this.statusText())}</span>`;
+    if (s === "complete" || s === "idle") return `<span class="chip ok">${this.esc(this.statusText())}</span>`;
+    return `<span class="chip">${this.esc(this.statusText("Sin datos"))}</span>`;
   }
   errorText() {
     const e = this.raw("error"), r = this.raw("reason");
@@ -192,14 +196,18 @@ class CentauriEstadoCard extends CentauriBase {
                  background: rgba(0,0,0,.55); color: #fff; display: grid; place-items: center; }
         .light.on { background: #ffc107; color: #000; }
         .light:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+        .infoline { font-size: .8125rem; color: var(--mut2); display: flex; flex-wrap: wrap; gap: 2px 0; margin-top: -4px; }
+        .infoline span + span::before { content: "·"; margin: 0 8px; }
+        .infoline:empty { display: none; }
       </style>
       <ha-card>
         <div class="head"><div class="title"><ha-icon icon="mdi:printer-3d-nozzle"></ha-icon><span class="name"></span></div><span class="chipwrap"></span></div>
         <div class="cam"><div class="slot"></div><button class="light" type="button"><ha-icon icon="mdi:lightbulb"></ha-icon></button></div>
         <div class="alertwrap"></div>
         <div class="kpis"></div>
+        <div class="infoline"></div>
       </ha-card>`;
-      this.$ = { name: root.querySelector(".name"), chip: root.querySelector(".chipwrap"), slot: root.querySelector(".slot"), cam: root.querySelector(".cam"),
+      this.$ = { info: root.querySelector(".infoline"), name: root.querySelector(".name"), chip: root.querySelector(".chipwrap"), slot: root.querySelector(".slot"), cam: root.querySelector(".cam"),
                  light: root.querySelector(".light"), alert: root.querySelector(".alertwrap"), kpis: root.querySelector(".kpis") };
       this.$.light.addEventListener("click", () => this._hass.callService("light", "toggle", { entity_id: this.id("light") }));
       this._built = true;
@@ -216,6 +224,7 @@ class CentauriEstadoCard extends CentauriBase {
     this.$.light.setAttribute("aria-pressed", String(lightOn));
     this.$.light.setAttribute("aria-label", lightOn ? "Apagar la luz de la cámara" : "Encender la luz de la cámara");
     this.$.light.title = this.$.light.getAttribute("aria-label");
+    this.$.info.innerHTML = this._config.show_info === false ? "" : this._info();
 
     if (this.missing()) {
       this.$.alert.innerHTML = this.missingNote();
@@ -243,6 +252,25 @@ class CentauriEstadoCard extends CentauriBase {
       ["mdi:layers-triple", "Capa", this.has("layers") ? `${this.esc(this.raw("layer"))}<small> / ${this.esc(this.raw("layers"))}</small>` : "—"],
       ...temps,
     ]);
+  }
+  /* Firmware · IP · USB; lo que falte se omite */
+  _info() {
+    const parts = [];
+    const fw = this._firmware();
+    if (fw) parts.push(`Firmware ${fw}`);
+    if (this.has("ip")) parts.push(`IP ${this.raw("ip")}`);
+    const usb = this.raw("usb");
+    if (usb === "on" || usb === "off") parts.push(usb === "on" ? "USB sí" : "USB no");
+    return parts.map((t) => `<span>${this.esc(t)}</span>`).join("");
+  }
+  _firmware() {
+    const reg = this._hass.entities || {}, devs = this._hass.devices || {};
+    for (const key of ["status", "machine", "online"]) {
+      const e = reg[this.id(key)];
+      const d = e && e.device_id && devs[e.device_id];
+      if (d && d.sw_version) return d.sw_version;
+    }
+    return null;
   }
   async _makeCamera() {
     try {
@@ -342,27 +370,45 @@ class CentauriImpresionCard extends CentauriBase {
     if (!this._built) {
       const root = this.shadowRoot || this.attachShadow({ mode: "open" });
       root.innerHTML = `<style>${BASE_CSS}
-        .job { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 14px; align-items: center; }
-        .thumb { width: 96px; height: 96px; border-radius: var(--r); background: var(--soft) center/contain no-repeat; display: grid; place-items: center; color: var(--mut); }
-        .thumb ha-icon { --mdc-icon-size: 32px; }
+        /* Una columna: miniatura a la izquierda de los datos. Ancho (dos columnas del dashboard): miniatura grande a la izquierda. */
+        .main { display: grid; gap: 14px; align-items: center; grid-template-columns: 120px minmax(0, 1fr);
+                grid-template-areas: "thumb info" "kpis kpis" "btns btns" "confirm confirm"; }
+        .thumb { grid-area: thumb; } .info { grid-area: info; min-width: 0; } .kpis { grid-area: kpis; } .btns { grid-area: btns; } .confirm { grid-area: confirm; }
+        .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+        @container (max-width: 560px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        @container (max-width: 300px) { .main { grid-template-columns: 80px minmax(0, 1fr); gap: 12px; } }
+        @container (min-width: 620px) {
+          .main { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); column-gap: 20px; align-items: start;
+                  grid-template-areas: "thumb info" "thumb kpis" "thumb btns" "thumb confirm"; grid-template-rows: auto auto auto 1fr; }
+          .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .thumb { max-width: 420px; }
+        }
+        /* Miniatura con relleno por capas: debajo, la imagen apagada; encima, la misma imagen recortada desde abajo */
+        .thumb { position: relative; width: 100%; aspect-ratio: 1; border-radius: var(--r); overflow: hidden; background: var(--soft); }
+        .thumb > div { position: absolute; inset: 0; background: center/contain no-repeat; }
+        .thumb .dim { filter: grayscale(1); opacity: .3; }
+        .thumb .on { transition: clip-path .6s; }
+        .thumb.nopic .on { background: color-mix(in srgb, var(--acc) 22%, transparent); }
+        .thumb .edge { inset: auto 0 auto 0; height: 2px; background: var(--acc); opacity: .85; transition: top .6s; }
+        .thumb .ph { display: none; place-items: center; align-content: center; gap: 4px; color: var(--mut2); font-size: .8125rem; text-align: center; padding: 6px; }
+        .thumb.nopic .ph { display: grid; }
+        .thumb .ph ha-icon { --mdc-icon-size: 32px; }
+        @media (prefers-reduced-motion: reduce) { .thumb .on, .thumb .edge { transition: none; } }
         .file { font-weight: 500; overflow-wrap: anywhere; }
         .pct { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: .875rem; color: var(--mut); margin: 8px 0 6px; }
         .pct b { color: var(--txt); font-size: 1.25rem; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
         .pct span { text-align: right; }
-        @container (max-width: 300px) { .job { grid-template-columns: 64px minmax(0, 1fr); gap: 12px; } .thumb { width: 64px; height: 64px; } }
-        .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-        @container (max-width: 560px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
         .confirm { font-size: .875rem; color: var(--ink-bad); margin: -4px 0 0; }
         .confirm:empty { display: none; }
       </style>
       <ha-card>
         <div class="head"><div class="title"><ha-icon icon="mdi:printer-3d"></ha-icon><span>Impresión</span></div><span class="chipwrap"></span></div>
         <div class="notewrap"></div>
-        <div class="body">
-          <div class="job"><div class="thumb"><ha-icon icon="mdi:cube-outline"></ha-icon></div>
-            <div><div class="file"></div><div class="pct"><b class="p"></b><span class="lay"></span></div>
-              <div class="bar" role="progressbar" aria-label="Progreso de la impresión" aria-valuemin="0" aria-valuemax="100"><div></div></div></div></div>
-        </div>
+        <div class="main">
+          <div class="thumb" role="img"><div class="ph"><ha-icon icon="mdi:cube-outline"></ha-icon><span>Sin miniatura</span></div>
+            <div class="dim"></div><div class="on"></div><div class="edge"></div></div>
+          <div class="info"><div class="file"></div><div class="pct"><b class="p"></b><span class="lay"></span></div>
+            <div class="bar" role="progressbar" aria-label="Progreso de la impresión" aria-valuemin="0" aria-valuemax="100"><div></div></div></div>
         <div class="kpis"></div>
         <div class="btns">
           <button class="btn pause" type="button"><ha-icon icon="mdi:pause"></ha-icon><span>Pausar</span></button>
@@ -371,9 +417,10 @@ class CentauriImpresionCard extends CentauriBase {
           <button class="btn danger stop" type="button"><ha-icon icon="mdi:stop"></ha-icon><span>Parar</span></button>
         </div>
         <p class="confirm" aria-live="polite"></p>
+        </div>
       </ha-card>`;
       const q = (s) => root.querySelector(s);
-      this.$ = { chip: q(".chipwrap"), note: q(".notewrap"), body: q(".body"), thumb: q(".thumb"), file: q(".file"), p: q(".p"), lay: q(".lay"),
+      this.$ = { chip: q(".chipwrap"), note: q(".notewrap"), body: q(".main"), thumb: q(".thumb"), dim: q(".thumb .dim"), on: q(".thumb .on"), edge: q(".thumb .edge"), file: q(".file"), p: q(".p"), lay: q(".lay"),
                  barWrap: q(".bar"), bar: q(".bar > div"), kpis: q(".kpis"), btns: q(".btns"), pause: q(".pause"), resume: q(".resume"),
                  cancel: q(".cancel"), stop: q(".stop"), stopTxt: q(".stop span"), confirm: q(".confirm") };
       this.$.pause.addEventListener("click", () => this._send("pause"));
@@ -397,7 +444,7 @@ class CentauriImpresionCard extends CentauriBase {
     this.hidden = hide;
     this.style.display = hide ? "none" : "";
     const show = connected && !idle;
-    this.$.body.hidden = this.$.kpis.hidden = this.$.btns.hidden = !show;
+    this.$.body.hidden = !show;
     if (!show) {
       this.$.note.innerHTML = this.missing() ? this.missingNote()
         : this.offline() ? `<div class="note"><ha-icon icon="mdi:lan-disconnect"></ha-icon><span>Sin conexión con la impresora.</span></div>`
@@ -415,8 +462,7 @@ class CentauriImpresionCard extends CentauriBase {
 
     const cover = this.st("cover");
     const pic = cover && !NO_VALUE.includes(cover.state) && cover.attributes.entity_picture;
-    this.$.thumb.style.backgroundImage = pic ? `url("${pic}")` : "";
-    this.$.thumb.firstElementChild.style.display = pic ? "none" : "";
+    this._fill(pic, s);
     this.$.file.textContent = this.has("file") ? this.raw("file") : "Sin fichero";
     const pct = this.num("progress");
     this.$.p.textContent = pct !== null ? `${Math.round(pct)} %` : "—";
@@ -445,6 +491,63 @@ class CentauriImpresionCard extends CentauriBase {
     if (pend === "stop") this.$.stopTxt.textContent = "Parando…";
     else if (!this._armed) this.$.stopTxt.textContent = "Parar";
     if (!canStop && this._armed) this._disarm();
+  }
+  /* Relleno por capas: la miniatura se parte en total_layers franjas y se colorean, de abajo arriba,
+     las ya impresas (hasta current_layer). Preparándose (activa y sin capa todavía): completa. */
+  _fill(pic, s) {
+    const total = this.num("layers"), layer = this.num("layer");
+    const known = total > 0 && layer !== null && layer > 0;
+    const preparing = ACTIVE.includes(s) && !known;
+    const frac = known ? Math.max(0, Math.min(1, Math.round(layer) / Math.round(total))) : 1;
+    // Las capas se reparten en la altura de la pieza dentro de la miniatura, no en la del cuadro entero
+    const b = (pic && this._bounds(pic)) || { top: 0, bottom: 1 };
+    const top = (b.bottom - frac * (b.bottom - b.top)) * 100;
+    const url = pic ? `url("${pic}")` : "none";
+    this.$.thumb.classList.toggle("nopic", !pic);
+    this.$.dim.style.backgroundImage = this.$.on.style.backgroundImage = url;
+    this.$.on.style.clipPath = `inset(${top}% 0 0 0)`;
+    this.$.edge.style.top = `calc(${top}% - 1px)`;
+    this.$.edge.hidden = !known || frac >= 1;
+    this.$.thumb.setAttribute("aria-label", !pic ? "Sin miniatura"
+      : preparing || !known ? "Miniatura de la pieza"
+      : `Miniatura de la pieza: impresas ${Math.round(layer)} de ${Math.round(total)} capas`);
+  }
+  /* Dónde empieza y acaba la pieza en la miniatura (fracción de la altura del cuadro, con
+     background-size: contain). Se mide una vez por imagen; mientras tanto, o si no se puede
+     leer la imagen, se usa el cuadro entero. */
+  _bounds(url) {
+    this._bbox = this._bbox || new Map();
+    if (this._bbox.has(url)) return this._bbox.get(url);
+    if (this._bbox.size > 8) this._bbox.clear();   // la URL de la miniatura cambia con el token de HA
+    this._bbox.set(url, null);
+    const img = new Image();
+    img.onload = () => {
+      let r = { top: 0, bottom: 1 };
+      try {
+        const sc = Math.min(1, 160 / Math.max(img.naturalWidth, img.naturalHeight));
+        const w = Math.max(1, Math.round(img.naturalWidth * sc)), h = Math.max(1, Math.round(img.naturalHeight * sc));
+        const c = document.createElement("canvas"); c.width = w; c.height = h;
+        const g = c.getContext("2d", { willReadFrequently: true });
+        g.drawImage(img, 0, 0, w, h);
+        const d = g.getImageData(0, 0, w, h).data;
+        const bg = [d[0], d[1], d[2], d[3]];   // el color de la esquina se toma como fondo
+        const differs = (i) => Math.abs(d[i + 3] - bg[3]) > 40 ||
+          (d[i + 3] > 40 && Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 60);
+        let first = -1, last = -1;
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) if (differs((y * w + x) * 4)) { if (first < 0) first = y; last = y; break; }
+        }
+        if (first >= 0) {
+          const a = w / h, drawn = a >= 1 ? 1 / a : 1, off = (1 - drawn) / 2;   // alto y margen con contain en un cuadro
+          r = { top: off + (first / h) * drawn, bottom: off + ((last + 1) / h) * drawn };
+        }
+      } catch (e) { /* imagen no legible: cuadro entero */ }
+      this._bbox.set(url, r);
+      if (this._hass) this._render();
+    };
+    img.onerror = () => this._bbox.set(url, { top: 0, bottom: 1 });
+    img.src = url;
+    return null;
   }
   _send(key) {
     const from = this.raw("status");
