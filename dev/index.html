@@ -56,7 +56,7 @@
   <section><h2>CANVAS</h2><div class="row" data-card="centauri-canvas-card"
     data-scns="printing:4 bandejas (A3 en uso; A4 vacía),canvasoff:CANVAS no conectada,nodata:Sin datos (prefix mal)"></div></section>
   <section><h2>Impresión</h2><div class="row" data-card="centauri-impresion-card"
-    data-scns="printing:Imprimiendo,paused:En pausa,error:Error,offline:Desconectada,nodata:Sin datos (prefix mal)"></div></section>
+    data-scns="printing:Imprimiendo,paused:En pausa,error:Error,manana:Acaba mañana,dias:Acaba dentro de 3 días,offline:Desconectada,nodata:Sin datos (prefix mal)"></div></section>
 </main>
 
 <script>
@@ -165,6 +165,9 @@ function offline() {
   s[`binary_sensor.${P}_sdcp_status`] = S("off");
   return s;
 }
+/* Fin dentro de N días a una hora fija (para probar «mañana 09:15» y la fecha corta) */
+const at = (d, h, m) => { const x = new Date(); x.setDate(x.getDate() + d); x.setHours(h, m, 0, 0); return x; };
+const minsTo = (d, h, m) => Math.round((at(d, h, m) - Date.now()) / 60000);
 const SCN = {
   printing,
   paused: () => ({ ...printing(), [`sensor.${P}_estado_de_impresion`]: S("paused"), [`light.${P}_chamber_light`]: S("off") }),
@@ -172,6 +175,10 @@ const SCN = {
   error: () => ({ ...printing(), [`sensor.${P}_estado_de_impresion`]: S("error"), [`sensor.${P}_razon_del_estado_de_error`]: S("filament_runout"),
                   [`sensor.${P}_nozzle_temperature`]: S("180.2", { unit_of_measurement: "°C" }) }),
   offline,
+  manana: () => ({ ...printing(), [`sensor.${P}_remaining_print_time`]: S(String(minsTo(1, 9, 15)), { unit_of_measurement: "min" }),
+                   [`sensor.${P}_end_time`]: S(at(1, 9, 15).toISOString(), { device_class: "timestamp" }) }),
+  dias: () => ({ ...printing(), [`sensor.${P}_remaining_print_time`]: S(String(minsTo(3, 11, 40)), { unit_of_measurement: "min" }),
+                 [`sensor.${P}_end_time`]: S(at(3, 11, 40).toISOString(), { device_class: "timestamp" }) }),
   canvasoff: () => ({ ...printing(), [`binary_sensor.${P}_canvas_connected`]: S("off") }),
   nodata: () => ({}),
 };

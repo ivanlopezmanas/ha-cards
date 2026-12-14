@@ -418,10 +418,11 @@ class CentauriImpresionCard extends CentauriBase {
     this.$.resume.disabled = !!pend || this.raw("resume") === "unavailable";
     this.$.pause.lastElementChild.textContent = pend === "pause" ? "Pausando…" : "Pausar";
     this.$.resume.lastElementChild.textContent = pend === "resume" ? "Reanudando…" : "Reanudar";
-    this.$.stop.disabled = !active || this.raw("stop") === "unavailable" || pend === "stop";
+    const canStop = active || s === "error";   // en error también se puede parar (con confirmación)
+    this.$.stop.disabled = !canStop || this.raw("stop") === "unavailable" || pend === "stop";
     if (pend === "stop") this.$.stopTxt.textContent = "Parando…";
     else if (!this._armed) this.$.stopTxt.textContent = "Parar";
-    if (!active && this._armed) this._disarm();
+    if (!canStop && this._armed) this._disarm();
   }
   _send(key, label) {
     this._pending = { key, from: this.raw("status"), until: Date.now() + 15000 };
@@ -440,7 +441,13 @@ class CentauriImpresionCard extends CentauriBase {
     if (!s || NO_VALUE.includes(s.state)) return "—";
     const d = new Date(s.state);
     if (isNaN(d)) return this.fmt("end");
-    return d.toLocaleTimeString(this._hass.locale?.language || "es", { hour: "2-digit", minute: "2-digit" });
+    const lang = this._hass.locale?.language || "es";
+    const time = d.toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });
+    const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const days = Math.round((day(d) - day(new Date())) / 86400000);
+    if (days === 0) return time;
+    if (days === 1) return `mañana ${time}`;
+    return `${d.toLocaleDateString(lang, { day: "numeric", month: "short" })} ${time}`;
   }
   _stop() {
     if (!this._armed) {

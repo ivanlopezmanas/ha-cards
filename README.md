@@ -12,7 +12,7 @@ Tres tarjetas para la impresora ELEGOO Centauri Carbon 2 con la integración
 |---|---|
 | `custom:centauri-estado-card` | Cámara en directo con el botón de la luz y el estado. Imprimiendo: progreso, tiempo restante, capa y temperaturas. En reposo: solo las temperaturas. |
 | `custom:centauri-canvas-card` | Bandejas A1–A4 de la CANVAS: círculo con el color del filamento, nombre, material, marca y rango de temperatura de la boquilla. La bandeja en uso va marcada; las vacías, como «Vacía». |
-| `custom:centauri-impresion-card` | Impresión en curso: miniatura, fichero, progreso, capa, tiempo transcurrido y restante, hora de fin, filamento, y los botones pausar o reanudar y parar (este con confirmación). |
+| `custom:centauri-impresion-card` | Impresión en curso: miniatura, fichero, progreso, capa, tiempo transcurrido y restante, hora de fin (con «mañana» o la fecha si acaba otro día), filamento, y los botones pausar o reanudar y parar (este con confirmación). |
 
 ### Instalación
 
@@ -59,7 +59,7 @@ Solo estos, y solo cuando se pulsa el botón:
 | `centauri-estado-card` | `light.toggle` | `light.<prefix>_chamber_light` | Botón de la luz, sobre la cámara |
 | `centauri-impresion-card` | `button.press` | `button.<prefix>_pause_print` | «Pausar» |
 | `centauri-impresion-card` | `button.press` | `button.<prefix>_resume_print` | «Reanudar» |
-| `centauri-impresion-card` | `button.press` | `button.<prefix>_stop_print` | «Parar» y, después, «Sí, parar». El primer clic solo pide confirmación; la confirmación caduca a los 6 s y se cancela con «No parar» o Escape. |
+| `centauri-impresion-card` | `button.press` | `button.<prefix>_stop_print` | «Parar» y, después, «Sí, parar», con una impresión en marcha o en error (si la integración no marca el botón como `unavailable`). El primer clic solo pide confirmación; la confirmación caduca a los 6 s y se cancela con «No parar» o Escape. |
 
 `centauri-canvas-card` no llama a ningún servicio. Ninguna tarjeta inicia
 impresiones.
@@ -69,7 +69,8 @@ La cámara se pinta con la tarjeta `picture-entity` de HA (`camera_view: live`).
 ## Desarrollo
 
 `dev/index.html` es una página de pruebas con un `hass` simulado y datos de
-ejemplo: imprimiendo, en pausa, en reposo, error, desconectada, CANVAS no
+ejemplo: imprimiendo, en pausa, en reposo, error, acaba mañana o dentro de
+varios días, desconectada, CANVAS no
 conectada y sin datos. Se sirve la raíz del repo en local y se abre `/dev/`
 (`?tema=oscuro` para el tema oscuro):
 
