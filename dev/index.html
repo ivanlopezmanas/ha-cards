@@ -41,6 +41,8 @@
   main { display: grid; gap: 28px; padding-top: 16px; padding-bottom: 40px; }
   h2 { font-size: .875rem; font-weight: 500; margin: 0 0 10px; color: var(--secondary-text-color); text-transform: uppercase; letter-spacing: .04em; }
   .row { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 500px)); gap: 16px; align-items: start; }
+  /* Dos columnas del dashboard de secciones (2 × 500 px + hueco) */
+  .row.wide { grid-template-columns: minmax(0, 1016px); }
   h3 { font-size: .875rem; font-weight: 500; margin: 0 0 6px; }
 </style>
 <script>if (new URLSearchParams(location.search).get("tema") === "oscuro") document.documentElement.classList.add("dark");</script>
@@ -52,11 +54,13 @@
 </header>
 <main>
   <section><h2>Estado</h2><div class="row" data-card="centauri-estado-card"
-    data-scns="printing:Imprimiendo,paused:En pausa,idle:En reposo,error:Error,offline:Desconectada,nodata:Sin datos (prefix mal)"></div></section>
+    data-scns="printing:Imprimiendo (con la línea de info),paused:En pausa,idle:Lista (en reposo; USB no),noinfo:Imprimiendo con show_info: false,error:Error,offline:Desconectada,nodata:Sin datos (prefix mal)"></div></section>
   <section><h2>CANVAS</h2><div class="row" data-card="centauri-canvas-card"
     data-scns="printing:4 bandejas (A3 en uso; A4 vacía),canvasoff:CANVAS no conectada,nodata:Sin datos (prefix mal)"></div></section>
-  <section><h2>Impresión</h2><div class="row" data-card="centauri-impresion-card"
-    data-scns="printing:Imprimiendo,paused:En pausa,error:Error,fallo:La orden falla (callService rechaza),manana:Acaba mañana,dias:Acaba dentro de 3 días,idle:En reposo (la tarjeta se oculta: aquí no debe verse nada),idleshow:En reposo con show_idle: true,offline:Desconectada,nodata:Sin datos (prefix mal)"></div></section>
+  <section><h2>Impresión a dos columnas</h2><div class="row wide" data-card="centauri-impresion-card" data-idpre="impresion2"
+    data-scns="printing:Relleno al 42 % (capa 130 de 310),prep:Preparándose (capa 0: miniatura completa),p30:Relleno al 30 %,p70:Relleno al 70 %,p100:Relleno al 100 %,nocover:Sin miniatura (42 %)"></div></section>
+  <section><h2>Impresión a una columna</h2><div class="row" data-card="centauri-impresion-card"
+    data-scns="printing:Imprimiendo (42 %),prep:Preparándose (capa 0),p30:Relleno al 30 %,p70:Relleno al 70 %,p100:Relleno al 100 %,nocover:Sin miniatura,paused:En pausa,error:Error,fallo:La orden falla (callService rechaza),manana:Acaba mañana,dias:Acaba dentro de 3 días,idle:En reposo (la tarjeta se oculta: aquí no debe verse nada),idleshow:En reposo con show_idle: true,offline:Desconectada,nodata:Sin datos (prefix mal)"></div></section>
 </main>
 
 <script>
@@ -97,7 +101,22 @@ function placeholder(w, h, bg, fg, label) {
   return c.toDataURL("image/png");
 }
 const CAM_IMG = placeholder(1280, 720, ["#2b2f36", "#4a4f58"], "#e0e0e0", "Cámara (marcador)");
-const COVER_IMG = placeholder(300, 300, ["#e8eef5", "#c9d6e3"], "#455a64", "Miniatura");
+/* Miniatura de prueba con forma de pieza (un soporte de auriculares), sobre fondo transparente como las del laminador */
+function partImage() {
+  const c = document.createElement("canvas"); c.width = c.height = 300;
+  const g = c.getContext("2d");
+  const grd = g.createLinearGradient(60, 0, 240, 0); grd.addColorStop(0, "#ff9a4d"); grd.addColorStop(.55, "#f07a2b"); grd.addColorStop(1, "#c85a17");
+  g.fillStyle = grd; g.strokeStyle = "#8a3b0c"; g.lineWidth = 3; g.lineJoin = "round";
+  g.beginPath();                                   // gancho superior
+  g.moveTo(70, 70); g.quadraticCurveTo(150, 20, 230, 70); g.lineTo(230, 92); g.quadraticCurveTo(150, 48, 70, 92); g.closePath();
+  g.fill(); g.stroke();
+  g.beginPath(); g.rect(136, 62, 28, 170); g.fill(); g.stroke();          // mástil
+  g.beginPath();                                   // base
+  g.moveTo(60, 232); g.lineTo(240, 232); g.lineTo(256, 262); g.lineTo(44, 262); g.closePath(); g.fill(); g.stroke();
+  g.fillStyle = "rgba(255,255,255,.22)"; g.fillRect(140, 66, 6, 164);     // brillo
+  return c.toDataURL("image/png");
+}
+const COVER_IMG = partImage();
 
 window.loadCardHelpers = async () => ({
   async createCardElement(cfg) {
@@ -132,6 +151,8 @@ const trays = () => ({
   [`sensor.${P}_a4_color`]: S("unknown"), [`sensor.${P}_a4_name`]: S("unknown"), [`sensor.${P}_a4_attributes`]: S("unknown"),
 });
 const common = () => ({ ...trays(),
+  [`sensor.${P}_ip_address`]: S("192.0.2.45"),           // dirección de documentación (RFC 5737), no es de ninguna casa
+  [`binary_sensor.${P}_usb_disk_status`]: S("on"),
   [`binary_sensor.${P}_sdcp_status`]: S("on"),
   [`camera.${P}_chamber_camera`]: S("streaming", { entity_picture: CAM_IMG }),
   [`light.${P}_chamber_light`]: S("on"),
@@ -154,7 +175,7 @@ const printing = () => ({ ...common(),
   [`button.${P}_pause_print`]: S("unknown"), [`button.${P}_resume_print`]: S("unknown"), [`button.${P}_stop_print`]: S("unknown"),
 });
 const idleOver = () => ({
-  [`light.${P}_chamber_light`]: S("off"),
+  [`light.${P}_chamber_light`]: S("off"), [`binary_sensor.${P}_usb_disk_status`]: S("off"),
   [`sensor.${P}_estado_de_impresion`]: S("idle"), [`sensor.${P}_estado_actual`]: S("idle"),
   [`sensor.${P}_percent_complete`]: S("0"), [`sensor.${P}_current_layer`]: S("0"), [`sensor.${P}_total_layers`]: S("0"),
   [`sensor.${P}_current_print_time`]: S("0", { unit_of_measurement: "min" }), [`sensor.${P}_remaining_print_time`]: S("0", { unit_of_measurement: "min" }),
@@ -173,8 +194,15 @@ function offline() {
 /* Fin dentro de N días a una hora fija (para probar «mañana 09:15» y la fecha corta) */
 const at = (d, h, m) => { const x = new Date(); x.setDate(x.getDate() + d); x.setHours(h, m, 0, 0); return x; };
 const minsTo = (d, h, m) => Math.round((at(d, h, m) - Date.now()) / 60000);
+const layerScn = (layer, pct, status = "printing") => () => ({ ...printing(),
+  [`sensor.${P}_estado_de_impresion`]: S(status), [`sensor.${P}_current_layer`]: S(String(layer)),
+  [`sensor.${P}_percent_complete`]: S(String(pct), { unit_of_measurement: "%" }) });
 const SCN = {
-  printing,
+  printing: layerScn(130, 42),
+  prep: () => ({ ...layerScn(0, 0, "preheating")(), [`sensor.${P}_current_print_time`]: S("2", { unit_of_measurement: "min" }) }),
+  p30: layerScn(93, 30), p70: layerScn(217, 70), p100: layerScn(310, 100),
+  nocover: () => ({ ...layerScn(130, 42)(), [`image.${P}_cover_image`]: S("unknown") }),
+  noinfo: () => layerScn(130, 42)(),
   paused: () => ({ ...printing(), [`sensor.${P}_estado_de_impresion`]: S("paused"), [`light.${P}_chamber_light`]: S("off") }),
   idle: () => ({ ...printing(), ...idleOver() }),
   error: () => ({ ...printing(), [`sensor.${P}_estado_de_impresion`]: S("error"), [`sensor.${P}_razon_del_estado_de_error`]: S("filament_runout"),
@@ -191,11 +219,14 @@ const SCN = {
 };
 
 /* Traducciones de ejemplo (en HA las pone la integración) */
-const TR = { printing: "Imprimiendo", idle: "En reposo", paused: "En pausa", pausing: "Pausando", resuming: "Reanudando",
+const TR = { printing: "Imprimiendo", idle: "Inactivo", preheating: "Precalentando", paused: "En pausa", pausing: "Pausando", resuming: "Reanudando",
              complete: "Completada", stopped: "Detenida", error: "Error", filament_runout: "Se ha acabado el filamento" };
 function makeHass(states, el) {
   const hass = {
     states, locale: { language: "es" }, language: "es",
+    // Registro de entidades y dispositivos (de aquí sale el firmware)
+    entities: { [`sensor.${P}_estado_de_impresion`]: { entity_id: `sensor.${P}_estado_de_impresion`, device_id: "dev_ejemplo" } },
+    devices: { dev_ejemplo: { name: "Centauri Carbon 2", sw_version: "02.02.00.03" } },
     formatEntityState(s) {
       if (TR[s.state]) return TR[s.state];
       const u = s.attributes.unit_of_measurement, n = Number(s.state);
@@ -226,13 +257,14 @@ document.querySelectorAll("[data-card]").forEach((row) => {
   for (const pair of row.dataset.scns.split(",")) {
     const [scn, label] = pair.split(":");
     const box = document.createElement("div");
-    box.id = `${row.dataset.card.replace("centauri-", "").replace("-card", "")}-${scn}`;
+    box.id = `${row.dataset.idpre || row.dataset.card.replace("centauri-", "").replace("-card", "")}-${scn}`;
     box.innerHTML = `<h3>${label}</h3>`;
     const el = document.createElement(row.dataset.card);
     box.appendChild(el);
     row.appendChild(box);
     if (scn === "fallo") el.dataset.fail = "1";
-    el.setConfig({ prefix: scn === "nodata" ? "otra_impresora" : P, ...(scn === "idleshow" ? { show_idle: true } : {}) });
+    el.setConfig({ prefix: scn === "nodata" ? "otra_impresora" : P, ...(scn === "idleshow" ? { show_idle: true } : {}),
+                   ...(scn === "noinfo" ? { show_info: false } : {}) });
     el.hass = makeHass(SCN[scn](), el);
   }
 });
