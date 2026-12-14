@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>centauri-card · página de pruebas (datos simulados)</title>
+<!--
+  Página de pruebas de centauri-card con un `hass` simulado. Datos de ejemplo, no de ninguna casa.
+  Servir la raíz del repo en local (p. ej. `python3 -m http.server 8766 --bind 127.0.0.1`) y abrir /dev/.
+  ?tema=oscuro  pone las variables del tema oscuro de HA.
+  callService no llama a nada: lo escribe en la consola y simula el cambio de estado (pausar, reanudar, parar, luz).
+  ha-card, ha-icon y loadCardHelpers son simulados: los iconos MDI salen como un marcador.
+-->
+<style>
+  :root {
+    --primary-color: #03a9f4; --accent-color: #ff9800; --text-primary-color: #ffffff;
+    --primary-text-color: #212121; --secondary-text-color: #727272; --disabled-text-color: #bdbdbd;
+    --divider-color: rgba(0, 0, 0, .12);
+    --primary-background-color: #fafafa; --secondary-background-color: #e5e5e5;
+    --card-background-color: #ffffff; --ha-card-background: var(--card-background-color);
+    --lovelace-background: var(--primary-background-color);
+    --ha-card-border-radius: 12px; --ha-card-border-width: 1px; --ha-card-border-color: var(--divider-color); --ha-card-box-shadow: none;
+    --success-color: #43a047; --warning-color: #ffa600; --error-color: #db4437; --info-color: #039be5;
+    color-scheme: light;
+  }
+  :root.dark {
+    --primary-text-color: #e1e1e1; --secondary-text-color: #9b9b9b; --disabled-text-color: #6f6f6f;
+    --divider-color: rgba(225, 225, 225, .12);
+    --primary-background-color: #111111; --secondary-background-color: #282828;
+    --card-background-color: #1c1c1c;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--lovelace-background); color: var(--primary-text-color);
+         font-family: Roboto, system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; line-height: 1.4; }
+  header, main { max-width: 1200px; margin: 0 auto; padding: 0 16px; }
+  header { padding-top: 20px; }
+  h1 { font-size: 1.4rem; font-weight: 500; margin: 0 0 4px; }
+  header p { margin: 0; color: var(--secondary-text-color); }
+  header a { color: var(--primary-color); }
+  main { display: grid; gap: 28px; padding-top: 16px; padding-bottom: 40px; }
+  h2 { font-size: .875rem; font-weight: 500; margin: 0 0 10px; color: var(--secondary-text-color); text-transform: uppercase; letter-spacing: .04em; }
+  .row { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 500px)); gap: 16px; align-items: start; }
+  h3 { font-size: .875rem; font-weight: 500; margin: 0 0 6px; }
+</style>
+<script>if (new URLSearchParams(location.search).get("tema") === "oscuro") document.documentElement.classList.add("dark");</script>
+</head>
+<body>
+<header>
+  <h1>centauri-card · página de pruebas</h1>
+  <p>Datos simulados. Iconos sustituidos por un marcador. <a href="?">Claro</a> · <a href="?tema=oscuro">Oscuro</a></p>
+</header>
+<main>
+  <section><h2>Estado</h2><div class="row" data-card="centauri-estado-card"
+    data-scns="printing:Imprimiendo,paused:En pausa,idle:En reposo,error:Error,offline:Desconectada,nodata:Sin datos (prefix mal)"></div></section>
+  <section><h2>CANVAS</h2><div class="row" data-card="centauri-canvas-card"
+    data-scns="printing:4 bandejas (A3 en uso; A4 vacía),canvasoff:CANVAS no conectada,nodata:Sin datos (prefix mal)"></div></section>
+  <section><h2>Impresión</h2><div class="row" data-card="centauri-impresion-card"
+    data-scns="printing:Imprimiendo,paused:En pausa,error:Error,offline:Desconectada,nodata:Sin datos (prefix mal)"></div></section>
+</main>
+
+<script>
+/* ---------- Elementos de HA simulados ---------- */
+customElements.define("ha-card", class extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" }).innerHTML = `<style>:host { display: block; background: var(--ha-card-background, var(--card-background-color, #fff));
+      border-radius: var(--ha-card-border-radius, 12px); border: var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color));
+      box-shadow: var(--ha-card-box-shadow, none); color: var(--primary-text-color); }</style><slot></slot>`;
+  }
+});
+customElements.define("ha-icon", class extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" }).innerHTML = `<style>:host { display: inline-flex; vertical-align: middle; flex: none;
+      width: var(--mdc-icon-size, 24px); height: var(--mdc-icon-size, 24px); } svg { width: 100%; height: 100%; }</style>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="2" opacity=".6"/>
+      <circle cx="12" cy="12" r="2.5" fill="currentColor" opacity=".6"/></svg>`;
+  }
+});
+
+/* ---------- Imágenes de marcador dibujadas aquí (nada externo) ---------- */
+function placeholder(w, h, bg, fg, label) {
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d");
+  const grd = g.createLinearGradient(0, 0, w, h); grd.addColorStop(0, bg[0]); grd.addColorStop(1, bg[1]);
+  g.fillStyle = grd; g.fillRect(0, 0, w, h);
+  g.strokeStyle = fg; g.globalAlpha = .25; g.lineWidth = 2;
+  for (let x = -h; x < w; x += 40) { g.beginPath(); g.moveTo(x, h); g.lineTo(x + h, 0); g.stroke(); }
+  g.globalAlpha = 1; g.fillStyle = fg; g.font = `500 ${Math.round(h / 12)}px system-ui, sans-serif`;
+  g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(label, w / 2, h / 2);
+  return c.toDataURL("image/png");
+}
+const CAM_IMG = placeholder(1280, 720, ["#2b2f36", "#4a4f58"], "#e0e0e0", "Cámara (marcador)");
+const COVER_IMG = placeholder(300, 300, ["#e8eef5", "#c9d6e3"], "#455a64", "Miniatura");
+
+window.loadCardHelpers = async () => ({
+  async createCardElement(cfg) {
+    const el = document.createElement("div");
+    const img = document.createElement("img");
+    img.alt = "Imagen de la cámara de la impresora";
+    img.style.cssText = "display:block;width:100%;aspect-ratio:16/9;object-fit:cover";
+    const off = document.createElement("div");
+    off.textContent = "Cámara no disponible";
+    off.style.cssText = "display:grid;place-items:center;aspect-ratio:16/9;color:#bbb;font-size:.9rem";
+    Object.defineProperty(el, "hass", { set(h) {
+      const s = h.states[cfg.entity];
+      if (s && s.state !== "unavailable") { img.src = s.attributes.entity_picture; el.replaceChildren(img); } else el.replaceChildren(off);
+    } });
+    return el;
+  },
+});
+
+/* ---------- Estados de ejemplo ---------- */
+const P = "oficina_centauri_carbon_2";
+const S = (state, attributes = {}) => ({ state: String(state), attributes });
+const now = Date.now();
+const trays = () => ({
+  [`binary_sensor.${P}_canvas_connected`]: S("on"),
+  [`sensor.${P}_active_tray_id`]: S("02"),
+  [`sensor.${P}_a1_color`]: S("#F5F5F0"), [`sensor.${P}_a1_name`]: S("PLA Basic Blanco"),
+  [`sensor.${P}_a1_attributes`]: S("PLA", { brand: "ELEGOO", nozzle_temp_range: "190-230", bed_temp_range: "50-60", diameter: 1.75, enabled: true }),
+  [`sensor.${P}_a2_color`]: S("#1A1A1A"), [`sensor.${P}_a2_name`]: S("PETG Negro"),
+  [`sensor.${P}_a2_attributes`]: S("PETG", { brand: "ELEGOO", nozzle_temp_range: "230-260", bed_temp_range: "70-80", diameter: 1.75, enabled: true }),
+  [`sensor.${P}_a3_color`]: S("#D32F2F"), [`sensor.${P}_a3_name`]: S("PLA Rojo"),
+  [`sensor.${P}_a3_attributes`]: S("PLA", { brand: "Genérica", nozzle_temp_range: "190-220", bed_temp_range: "55-60", diameter: 1.75, enabled: true }),
+  [`sensor.${P}_a4_color`]: S("unknown"), [`sensor.${P}_a4_name`]: S("unknown"), [`sensor.${P}_a4_attributes`]: S("unknown"),
+});
+const common = () => ({ ...trays(),
+  [`binary_sensor.${P}_sdcp_status`]: S("on"),
+  [`camera.${P}_chamber_camera`]: S("streaming", { entity_picture: CAM_IMG }),
+  [`light.${P}_chamber_light`]: S("on"),
+  [`sensor.${P}_error_de_impresion`]: S("none"),
+  [`sensor.${P}_razon_del_estado_de_error`]: S("ok"),
+});
+const printing = () => ({ ...common(),
+  [`sensor.${P}_estado_de_impresion`]: S("printing"), [`sensor.${P}_estado_actual`]: S("printing"),
+  [`sensor.${P}_percent_complete`]: S("42", { unit_of_measurement: "%" }),
+  [`sensor.${P}_current_layer`]: S("120"), [`sensor.${P}_total_layers`]: S("310"),
+  [`sensor.${P}_current_print_time`]: S("96", { unit_of_measurement: "min", device_class: "duration" }),
+  [`sensor.${P}_remaining_print_time`]: S("133", { unit_of_measurement: "min", device_class: "duration" }),
+  [`sensor.${P}_end_time`]: S(new Date(now + 133 * 60000).toISOString(), { device_class: "timestamp" }),
+  [`sensor.${P}_file_name`]: S("soporte_auriculares_v3.gcode"),
+  [`sensor.${P}_total_filament_used`]: S("38.4", { unit_of_measurement: "g" }),
+  [`image.${P}_cover_image`]: S(new Date(now).toISOString(), { entity_picture: COVER_IMG }),
+  [`sensor.${P}_nozzle_temperature`]: S("219.6", { unit_of_measurement: "°C" }), [`number.${P}_target_nozzle_temp`]: S("220"),
+  [`sensor.${P}_bed_temperature`]: S("59.8", { unit_of_measurement: "°C" }), [`number.${P}_target_bed_temp`]: S("60"),
+  [`sensor.${P}_box_temp`]: S("31.2", { unit_of_measurement: "°C" }),
+  [`button.${P}_pause_print`]: S("unknown"), [`button.${P}_resume_print`]: S("unknown"), [`button.${P}_stop_print`]: S("unknown"),
+});
+const idleOver = () => ({
+  [`light.${P}_chamber_light`]: S("off"),
+  [`sensor.${P}_estado_de_impresion`]: S("idle"), [`sensor.${P}_estado_actual`]: S("idle"),
+  [`sensor.${P}_percent_complete`]: S("0"), [`sensor.${P}_current_layer`]: S("0"), [`sensor.${P}_total_layers`]: S("0"),
+  [`sensor.${P}_current_print_time`]: S("0", { unit_of_measurement: "min" }), [`sensor.${P}_remaining_print_time`]: S("0", { unit_of_measurement: "min" }),
+  [`sensor.${P}_end_time`]: S("unknown"), [`sensor.${P}_file_name`]: S("unknown"), [`image.${P}_cover_image`]: S("unknown"),
+  [`sensor.${P}_nozzle_temperature`]: S("27.3", { unit_of_measurement: "°C" }), [`number.${P}_target_nozzle_temp`]: S("0"),
+  [`sensor.${P}_bed_temperature`]: S("24.1", { unit_of_measurement: "°C" }), [`number.${P}_target_bed_temp`]: S("0"),
+  [`sensor.${P}_box_temp`]: S("22.8", { unit_of_measurement: "°C" }),
+  [`button.${P}_pause_print`]: S("unavailable"), [`button.${P}_resume_print`]: S("unavailable"), [`button.${P}_stop_print`]: S("unavailable"),
+});
+function offline() {
+  const s = printing();
+  for (const k of Object.keys(s)) s[k] = S("unavailable");
+  s[`binary_sensor.${P}_sdcp_status`] = S("off");
+  return s;
+}
+const SCN = {
+  printing,
+  paused: () => ({ ...printing(), [`sensor.${P}_estado_de_impresion`]: S("paused"), [`light.${P}_chamber_light`]: S("off") }),
+  idle: () => ({ ...printing(), ...idleOver() }),
+  error: () => ({ ...printing(), [`sensor.${P}_estado_de_impresion`]: S("error"), [`sensor.${P}_razon_del_estado_de_error`]: S("filament_runout"),
+                  [`sensor.${P}_nozzle_temperature`]: S("180.2", { unit_of_measurement: "°C" }) }),
+  offline,
+  canvasoff: () => ({ ...printing(), [`binary_sensor.${P}_canvas_connected`]: S("off") }),
+  nodata: () => ({}),
+};
+
+/* Traducciones de ejemplo (en HA las pone la integración) */
+const TR = { printing: "Imprimiendo", idle: "En reposo", paused: "En pausa", pausing: "Pausando", resuming: "Reanudando",
+             complete: "Completada", stopped: "Detenida", error: "Error", filament_runout: "Se ha acabado el filamento" };
+function makeHass(states, el) {
+  const hass = {
+    states, locale: { language: "es" }, language: "es",
+    formatEntityState(s) {
+      if (TR[s.state]) return TR[s.state];
+      const u = s.attributes.unit_of_measurement, n = Number(s.state);
+      const v = s.state !== "" && Number.isFinite(n) ? n.toLocaleString("es") : s.state;
+      return u ? `${v} ${u}` : v;
+    },
+    callService(domain, service, data) {
+      console.log("[hass simulado] callService", domain, service, JSON.stringify(data));
+      // Simula la respuesta de la impresora un poco después
+      const next = { ...hass.states };
+      const id = data.entity_id, st = `sensor.${P}_estado_de_impresion`;
+      if (domain === "light") next[id] = S(next[id].state === "on" ? "off" : "on");
+      else if (id.endsWith("_pause_print")) next[st] = S("paused");
+      else if (id.endsWith("_resume_print")) next[st] = S("printing");
+      else if (id.endsWith("_stop_print")) Object.assign(next, idleOver(), { [st]: S("stopped") });
+      setTimeout(() => { el.hass = makeHass(next, el); }, domain === "light" ? 200 : 1500);
+      return Promise.resolve();
+    },
+  };
+  return hass;
+}
+
+</script>
+<script src="../centauri-card.js"></script>
+<script>
+document.querySelectorAll("[data-card]").forEach((row) => {
+  for (const pair of row.dataset.scns.split(",")) {
+    const [scn, label] = pair.split(":");
+    const box = document.createElement("div");
+    box.id = `${row.dataset.card.replace("centauri-", "").replace("-card", "")}-${scn}`;
+    box.innerHTML = `<h3>${label}</h3>`;
+    const el = document.createElement(row.dataset.card);
+    box.appendChild(el);
+    row.appendChild(box);
+    el.setConfig({ prefix: scn === "nodata" ? "otra_impresora" : P });
+    el.hass = makeHass(SCN[scn](), el);
+  }
+});
+</script>
+</body>
+</html>
