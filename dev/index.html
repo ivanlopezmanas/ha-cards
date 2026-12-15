@@ -61,9 +61,9 @@
   <section><h2>CANVAS</h2><div class="row" data-card="centauri-canvas-card"
     data-scns="printing:4 bandejas con precio €/kg (A3 en uso; las mismas de las peticiones),canvasoff:CANVAS no conectada (A4 vacía),nodata:Sin datos (prefix mal)"></div></section>
   <section><h2>Impresión a dos columnas · peticiones, trabajo aprobado y retirada</h2><div class="row wide" data-card="centauri-impresion-card" data-idpre="impresion2"
-    data-scns="reqthumb:Petición de imprimir con vista previa del agente (PNG 144×144),reqthumbfail:Petición con vista previa que no carga,req1:Petición de imprimir sin la entidad de vista previa (1 bandeja),req4:Petición de imprimir (4 bandejas; coste ≈),reqpreheat:Petición de precalentar (impresora en reposo),reqstop:Petición de parar (imprimiendo con trabajo aprobado),reqresume:Petición de reanudar (en pausa),job:Imprimiendo con trabajo aprobado,jobcut:Trabajo con resumen recortado a 255 (fichero largo),cooling:Acabada y enfriando (cama 41 °C; límite 30 °C),ready:Lista para retirar (28 °C),rmstopped:Parada y lista para retirar (revisar la placa),rmerror:Acabó con error y enfriando,rmunknown:Lista para retirar con resultado desconocido,plate:Petición de imprimir con la placa ocupada,noapprover:Petición vista por quien no decide (approvers)"></div></section>
+    data-scns="reqthumb:Petición de imprimir con vista previa del agente (PNG 144×144),reqthumb1x1:Vista previa vaciada por HA (PNG 1×1; debe decir «Sin vista previa»),reqcambio:Cambio de petición cada 4 s con otra miniatura,reqthumbfail:Petición con vista previa que no carga,req1:Petición de imprimir sin la entidad de vista previa (1 bandeja),req4:Petición de imprimir (4 bandejas; coste ≈),reqpreheat:Petición de precalentar (impresora en reposo),reqstop:Petición de parar (imprimiendo con trabajo aprobado),reqresume:Petición de reanudar (en pausa),job:Imprimiendo con trabajo aprobado,jobcut:Trabajo con resumen recortado a 255 (fichero largo),cooling:Acabada y enfriando (cama 41 °C; límite 30 °C),ready:Lista para retirar (28 °C),rmstopped:Parada y lista para retirar (revisar la placa),rmerror:Acabó con error y enfriando,rmunknown:Lista para retirar con resultado desconocido,plate:Petición de imprimir con la placa ocupada,noapprover:Petición vista por quien no decide (approvers)"></div></section>
   <section><h2>Impresión a una columna · peticiones, trabajo aprobado y retirada</h2><div class="row" data-card="centauri-impresion-card"
-    data-scns="reqthumb:Petición con vista previa del agente,reqthumbfail:Petición con vista previa que no carga,parpadeo:Precalentando/nivelando con estado_de_impresion que parpadea a idle cada 2 s (no debe ocultarse ni decir «Lista»),covunknown:Miniatura en unknown con entity_picture que carga,covfail:Miniatura en unknown con entity_picture que falla,req1:Petición de imprimir (1 bandeja),req4:Petición de imprimir (4 bandejas; coste ≈),reqpreheat:Petición de precalentar,reqstop:Petición de parar (imprimiendo),reqresume:Petición de reanudar (en pausa),job:Imprimiendo con trabajo aprobado,jobcut:Resumen recortado a 255,cooling:Acabada y enfriando,ready:Lista para retirar,rmstopped:Parada y lista para retirar,rmerror:Acabó con error y enfriando,rmunknown:Resultado desconocido,plate:Petición con la placa ocupada,noapprover:Petición vista por quien no decide,notowner:HA responde not_owner al decidir,sinpeticion:Sin petición y en reposo (se oculta: aquí no debe verse nada)"></div></section>
+    data-scns="reqthumb:Petición con vista previa del agente,reqthumb1x1:Vista previa vaciada (PNG 1×1),reqcambio:Cambio de petición cada 4 s,reqthumbfail:Petición con vista previa que no carga,parpadeo:Precalentando/nivelando con estado_de_impresion que parpadea a idle cada 2 s (no debe ocultarse ni decir «Lista»),covunknown:Miniatura en unknown con entity_picture que carga,covfail:Miniatura en unknown con entity_picture que falla,req1:Petición de imprimir (1 bandeja),req4:Petición de imprimir (4 bandejas; coste ≈),reqpreheat:Petición de precalentar,reqstop:Petición de parar (imprimiendo),reqresume:Petición de reanudar (en pausa),job:Imprimiendo con trabajo aprobado,jobcut:Resumen recortado a 255,cooling:Acabada y enfriando,ready:Lista para retirar,rmstopped:Parada y lista para retirar,rmerror:Acabó con error y enfriando,rmunknown:Resultado desconocido,plate:Petición con la placa ocupada,noapprover:Petición vista por quien no decide,notowner:HA responde not_owner al decidir,sinpeticion:Sin petición y en reposo (se oculta: aquí no debe verse nada)"></div></section>
   <section><h2>Impresión a dos columnas · relleno</h2><div class="row wide" data-card="centauri-impresion-card" data-idpre="impresion2"
     data-scns="printing:Relleno al 42 % (capa 130 de 310),prep:Preparándose (capa 0: miniatura completa),p30:Relleno al 30 %,p70:Relleno al 70 %,p100:Relleno al 100 %,nocover:Sin miniatura (42 %)"></div></section>
   <section><h2>Impresión a una columna</h2><div class="row" data-card="centauri-impresion-card"
@@ -126,12 +126,14 @@ function partImage() {
 }
 const COVER_IMG = partImage();
 /* Vista previa del agente: PNG de 144×144 como el de la impresora (la misma pieza, reducida) */
-function thumb144() {
+function thumb144(hue = 0) {
   const src = new Image(); const c = document.createElement("canvas"); c.width = c.height = 144;
   return new Promise((ok) => { src.onload = () => { const g = c.getContext("2d"); g.fillStyle = "#2b2b2b"; g.fillRect(0, 0, 144, 144);
-    g.drawImage(src, 0, 0, 144, 144); ok(c.toDataURL("image/png")); }; src.src = COVER_IMG; });
+    g.filter = `hue-rotate(${hue}deg)`; g.drawImage(src, 0, 0, 144, 144); ok(c.toDataURL("image/png")); }; src.src = COVER_IMG; });
 }
-let PENDING_THUMB = "";
+let PENDING_THUMB = "", PENDING_THUMB_B = "";
+/* Lo que publica HA al vaciar la vista previa: un PNG transparente de 1×1 */
+const PNG_1X1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
 window.loadCardHelpers = async () => ({
   async createCardElement(cfg) {
@@ -302,6 +304,9 @@ const SCN = {
   // Peticiones pendientes
   req1: () => ({ ...printing(), ...idleOver(), ...pend("request_print") }),
   reqthumb: () => ({ ...printing(), ...idleOver(), ...pend("request_print"), [`image.${H}_pending_thumbnail`]: S("unknown", { entity_picture: PENDING_THUMB }) }),
+  reqthumb1x1: () => ({ ...printing(), ...idleOver(), ...pend("request_print"), [`image.${H}_pending_thumbnail`]: S("2026-12-15T21:00:00+00:00", { entity_picture: PNG_1X1 }) }),
+  // Cambio de petición: cada 4 s llega otra con otra miniatura (la vista no debe enseñar la anterior)
+  reqcambio: () => ({ ...printing(), ...idleOver(), ...pend("request_print"), [`image.${H}_pending_thumbnail`]: S("2026-12-15T21:00:00+00:00", { entity_picture: PENDING_THUMB }) }),
   reqthumbfail: () => ({ ...printing(), ...idleOver(), ...pend("request_print"),
     [`image.${H}_pending_thumbnail`]: S("2026-12-15T20:00:00+00:00", { entity_picture: "/api/image_proxy/image.printer3d_pending_thumbnail?token=ejemplo" }) }),
   req4: () => ({ ...printing(), ...idleOver(), ...pend("request_print", REQ4) }),
@@ -392,7 +397,7 @@ function logCall(el, domain, service, data) {
 <!-- Con un parámetro que cambia en cada carga, para no probar una copia del .js en caché -->
 <script>document.write(`<script src="../centauri-card.js?v=${Date.now()}"><\/script>`);</script>
 <script>
-thumb144().then((u) => { PENDING_THUMB = u; document.querySelectorAll("[data-card]").forEach((row) => {
+Promise.all([thumb144(), thumb144(180)]).then(([u, v]) => { PENDING_THUMB = u; PENDING_THUMB_B = v; document.querySelectorAll("[data-card]").forEach((row) => {
   for (const pair of row.dataset.scns.split(",")) {
     const [scn, label] = pair.split(":");
     const box = document.createElement("div");
@@ -407,6 +412,13 @@ thumb144().then((u) => { PENDING_THUMB = u; document.querySelectorAll("[data-car
                    ...(scn === "noinfo" ? { show_info: false } : {}),
                    ...(scn === "noapprover" ? { approvers: ["usr_otra_persona"] } : {}) });
     el.hass = makeHass(SCN[scn](), el);
+    if (scn === "reqcambio") {
+      // Alterna entre dos peticiones; HA cambia el estado de la imagen (fecha) y su contenido
+      let n = 0;
+      setInterval(() => { n++; const b = n % 2 === 1, r = b ? REQ4 : REQ1;
+        el.hass = makeHass({ ...el._hass.states, ...pend("request_print", r),
+          [`image.${H}_pending_thumbnail`]: S(`2026-12-15T21:00:${String(n % 60).padStart(2, "0")}+00:00`, { entity_picture: b ? PENDING_THUMB_B : PENDING_THUMB }) }, el); }, 4000);
+    }
     if (scn === "parpadeo") {
       // Secuencia como la del logbook real: idle, preheating, idle, printing, idle, leveling…
       const seq = ["idle", "preheating", "idle", "leveling", "idle", "preheating"];

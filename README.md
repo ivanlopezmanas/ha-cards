@@ -77,7 +77,10 @@ Cuando un agente pide algo que necesita OK, HA arranca `script.printer3d_approva
   existe y su imagen carga (aunque el estado sea `unknown`), se ve entera en el
   hueco, ampliada sin suavizar y con el pie «Según el agente». Si no existe o la
   imagen no carga, «Sin vista previa». Si falla, se vuelve a intentar como pronto a
-  los 30 s o con otra petición.
+  los 30 s o con otra petición. Una imagen de menos de 16 px (HA la «vacía» con un
+  PNG transparente de 1×1) también cuenta como «Sin vista previa». Solo se ve con
+  una petición de imprimir pendiente; la URL lleva el estado de la entidad y el id
+  de la petición, para que una petición nueva no enseñe la imagen de la anterior.
 - **Precalentar, reanudar o parar:** un recuadro con quién lo pide, el fichero y la
   frase, encima de la impresión si la hay.
 - **Aprobar** pide confirmación (como Parar) y nombra lo que se va a hacer;
