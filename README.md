@@ -28,7 +28,7 @@ Todas son opcionales y valen para las tres tarjetas.
 |---|---|---|
 | `prefix` | `oficina_centauri_carbon_2` | Parte común de los `entity_id` de la impresora: `sensor.<prefix>_estado_de_impresion`, etc. |
 | `helpers_prefix` | `printer3d` | Parte común de los helpers y scripts de HA para peticiones, trabajo, retirada y precios: `script.<helpers_prefix>_decide`, `input_text.<helpers_prefix>_pending`, etc. (lista abajo). |
-| `entities` | — | Cambia entidades sueltas: `{ clave: entity_id }`. Claves: `status`, `machine`, `progress`, `remaining`, `elapsed`, `end`, `layer`, `layers`, `file`, `error`, `reason`, `nozzle`, `nozzleTarget`, `bed`, `bedTarget`, `box`, `online`, `camera`, `light`, `cover`, `filament`, `canvas`, `activeTray`, `pause`, `resume`, `stop` y, por bandeja (1–4), `aNColor`, `aNName`, `aNType` y `aNPrice`; para la línea de info, `ip` y `usb`; de los helpers, `approval`, `decide`, `pending`, `pendingFile`, `pendingTrays`, `pendingSummary`, `jobLeveling`, `jobSpeed`, `jobLight`, `jobTrays`, `jobSummary`, `jobPhase`, `jobRemovalBed`, `jobResult` y `partRemoved`. |
+| `entities` | — | Cambia entidades sueltas: `{ clave: entity_id }`. Claves: `status`, `machine`, `progress`, `remaining`, `elapsed`, `end`, `layer`, `layers`, `file`, `error`, `reason`, `nozzle`, `nozzleTarget`, `bed`, `bedTarget`, `box`, `online`, `camera`, `light`, `cover`, `filament`, `canvas`, `activeTray`, `pause`, `resume`, `stop` y, por bandeja (1–4), `aNColor`, `aNName`, `aNType` y `aNPrice`; para la línea de info, `ip` y `usb`; de los helpers, `approval`, `decide`, `pending`, `pendingFile`, `pendingTrays`, `pendingSummary`, `pendingThumb`, `jobLeveling`, `jobSpeed`, `jobLight`, `jobTrays`, `jobSummary`, `jobPhase`, `jobRemovalBed`, `jobResult` y `partRemoved`. |
 | `title` | `Centauri Carbon 2` | Solo en `centauri-estado-card`: el título de la tarjeta. |
 | `show_info` | `true` | Solo en `centauri-estado-card`: la línea de abajo con firmware · IP · USB. Lo que falte se omite. |
 | `show_idle` | `false` | Solo en `centauri-impresion-card`: sin impresión en marcha, sin pieza por retirar y sin petición pendiente, la tarjeta se oculta; con `true` se queda visible y dice «No hay ninguna impresión en marcha». |
@@ -64,14 +64,20 @@ Cuando un agente pide algo que necesita OK, HA arranca `script.printer3d_approva
 | `input_text.printer3d_pending_trays` | Bandejas cargadas que usará, separadas por ` \| `: `T<n> → A<m>: <material> <nombre> <#color>` |
 | `input_text.printer3d_pending_summary` | En imprimir, `<min> min · <g> g · … · <coste> €` (con `≈` si es aproximado), según el agente; en las demás, una frase |
 
-- **Imprimir:** la tarjeta lo enseña como la impresión (con un hueco para la vista
-  previa, que aún no llega antes de imprimir): quién lo pide, el fichero, las
+- **Imprimir:** la tarjeta lo enseña como la impresión, con la vista previa si la
+  hay: quién lo pide, el fichero, las
   bandejas con su color, tiempo, filamento y coste según el agente, y los
   **ajustes** que HA aplicará al aprobar: nivelar la cama
   (`input_boolean.printer3d_job_leveling`), velocidad
   (`input_select.printer3d_job_speed`: Silencioso, Equilibrado, Deportivo,
   Ludicrous) y luz (`input_boolean.printer3d_job_light`). Las bandejas no se
   cambian desde la tarjeta.
+- **Vista previa (opcional):** `image.printer3d_pending_thumbnail` (clave
+  `pendingThumb`), un PNG que aporta el agente; HA solo comprueba que es PNG. Si
+  existe y su imagen carga (aunque el estado sea `unknown`), se ve entera en el
+  hueco, ampliada sin suavizar y con el pie «Según el agente». Si no existe o la
+  imagen no carga, «Sin vista previa». Si falla, se vuelve a intentar como pronto a
+  los 30 s o con otra petición.
 - **Precalentar, reanudar o parar:** un recuadro con quién lo pide, el fichero y la
   frase, encima de la impresión si la hay.
 - **Aprobar** pide confirmación (como Parar) y nombra lo que se va a hacer;

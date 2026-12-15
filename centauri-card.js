@@ -56,6 +56,7 @@ const ENT = {
   pendingFile: "input_text.{h}_pending_file",
   pendingTrays: "input_text.{h}_pending_trays",
   pendingSummary: "input_text.{h}_pending_summary",
+  pendingThumb: "image.{h}_pending_thumbnail",   // opcional: vista previa que aporta el agente (PNG)
   jobLeveling: "input_boolean.{h}_job_leveling",
   jobSpeed: "input_select.{h}_job_speed",
   jobLight: "input_boolean.{h}_job_light",
@@ -609,7 +610,11 @@ class CentauriImpresionCard extends CentauriBase {
       /* Petición pendiente. Imprimir: vista completa (como la impresión, con hueco para la miniatura).
          Las demás acciones: un recuadro compacto, encima de la impresión si la hay. */
       .req { display: grid; gap: 14px; align-items: center; grid-template-columns: 120px minmax(0, 1fr); grid-template-areas: var(--an); }
-      .req > .thumb { grid-area: thumb; } .rhead { grid-area: head; min-width: 0; } .rtrays { grid-area: trays; } .rsum { grid-area: sum; }
+      .req > .rfig { grid-area: thumb; margin: 0; display: grid; gap: 6px; align-content: start; }
+      .rfig .sec { margin: 0; }
+      .rfig .sec:empty { display: none; }
+      /* Vista previa del agente: imagen entera, sin relleno; pixel art de 144 px, ampliado sin emborronar */
+      .rthumb .pv { image-rendering: pixelated; } .rhead { grid-area: head; min-width: 0; } .rtrays { grid-area: trays; } .rsum { grid-area: sum; }
       .radj { grid-area: adj; } .rwarn { grid-area: warn; } .req > .btns { grid-area: btns; } .req > .confirm { grid-area: confirm; }
       @container (min-width: 620px) {
         .req { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); column-gap: 20px; align-items: start;
@@ -618,7 +623,7 @@ class CentauriImpresionCard extends CentauriBase {
       .req.compact { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: var(--ac); gap: 12px;
                      padding: 12px; border-radius: var(--r); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
                      background: color-mix(in srgb, var(--warn) 8%, transparent); }
-      .req.compact > .thumb, .req.compact .rtrays, .req.compact .radj { display: none; }
+      .req.compact > .rfig, .req.compact .rtrays, .req.compact .radj { display: none; }
       .req.compact .rsum .sec { display: none; }
       .card.blocked .req { order: 3; }
       .who { display: flex; align-items: center; gap: 6px; font-size: .9375rem; color: var(--ink-warn); font-weight: 500; margin-bottom: 4px; }
@@ -695,7 +700,8 @@ class CentauriImpresionCard extends CentauriBase {
       <div class="notewrap"></div>
       <div class="outcome" role="status" tabindex="-1"></div>
       <section class="req" hidden aria-labelledby="rwho">
-        <div class="thumb nopic rthumb" role="img" aria-label="Sin vista previa de la pieza"><div class="ph"><ha-icon icon="mdi:image-off-outline"></ha-icon><span>Sin vista previa</span></div></div>
+        <figure class="rfig"><div class="thumb nopic rthumb" role="img" aria-label="Sin vista previa de la pieza"><div class="ph"><ha-icon icon="mdi:image-off-outline"></ha-icon><span>Sin vista previa</span></div><div class="pv"></div></div>
+          <figcaption class="sec rcap"></figcaption></figure>
         <div class="rhead"><div class="who" id="rwho"><ha-icon icon="mdi:account-clock-outline"></ha-icon><span class="whot"></span></div><div class="file rfile"></div></div>
         <div class="rtrays"><div class="sec">Bandejas cargadas que usará</div><ul class="trays ro"></ul></div>
         <div class="rsum"><div class="sec">Según el agente</div><div class="kpis"></div><p class="phrase"></p></div>
@@ -739,7 +745,7 @@ class CentauriImpresionCard extends CentauriBase {
       </div>
     </ha-card>`;
     const q = (s) => root.querySelector(s);
-    this.$ = { card: q("ha-card"), outcome: q(".outcome"), chip: q(".chipwrap"), note: q(".notewrap"), body: q(".main"), thumb: q(".mthumb"), dim: q(".mthumb .dim"), on: q(".mthumb .on"),
+    this.$ = { rthumb: q(".rthumb"), rpv: q(".rthumb .pv"), rcap: q(".rcap"), card: q("ha-card"), outcome: q(".outcome"), chip: q(".chipwrap"), note: q(".notewrap"), body: q(".main"), thumb: q(".mthumb"), dim: q(".mthumb .dim"), on: q(".mthumb .on"),
                edge: q(".mthumb .edge"), file: q(".mfile"), pctwrap: q(".pctwrap"), p: q(".p"), lay: q(".lay"), barWrap: q(".bar"), bar: q(".bar > div"), kpis: q(".mk"),
                btns: q(".pbtns"), pause: q(".pause"), resume: q(".resume"), cancel: q(".cancel"), stop: q(".stop"), stopTxt: q(".stop span"), confirm: q(".pconfirm"),
                job: q(".job"), jobTrays: q(".job .trays"), facts: q(".facts"),
@@ -904,6 +910,12 @@ class CentauriImpresionCard extends CentauriBase {
     const agent = req.agent ? req.agent.charAt(0).toUpperCase() + req.agent.slice(1) : "Un agente";
     $.whot.textContent = `${agent} pide ${A.verb}`;
     $.rfile.innerHTML = this.fileHtml(req.file);
+    // Vista previa que aporta el agente (opcional): solo en imprimir, si la entidad existe y la imagen carga
+    const pv = !compact && isPrint ? this._probe("pendingThumb", req.rid) : null;
+    $.rthumb.classList.toggle("nopic", !pv);
+    $.rpv.style.backgroundImage = pv ? `url("${pv}")` : "none";
+    $.rthumb.setAttribute("aria-label", pv ? "Vista previa de la pieza, según el agente" : "Sin vista previa de la pieza");
+    $.rcap.textContent = pv ? "Según el agente" : "";
     $.rfile.hidden = !req.file;
 
     // Bandejas (las cargadas de verdad, según HA)
@@ -1227,25 +1239,27 @@ class CentauriImpresionCard extends CentauriBase {
       : preparing || !known ? "Miniatura de la pieza"
       : `Miniatura de la pieza: impresas ${Math.round(layer)} de ${Math.round(total)} capas`);
   }
-  /* Dónde empieza y acaba la pieza en la miniatura (fracción de la altura del cuadro, con
-     background-size: contain). Se mide una vez por imagen; mientras tanto, o si no se puede
-     leer la imagen, se usa el cuadro entero. */
-  /* URL de la miniatura. La integración solo rellena la imagen cuando alguien la pide, así que con el
-     estado en «unknown» y entity_picture presente la tarjeta la pide igualmente (precarga). Si carga, se
-     pinta; si falla, «Sin miniatura» y se vuelve a intentar como pronto a los 30 s o al cambiar de capa o
-     de URL, siempre al repintar (sin temporizadores). Solo se llama con la impresión o la retirada a la vista. */
+  /* URL de la miniatura de la impresión. La integración solo rellena la imagen cuando alguien la pide, así
+     que con el estado en «unknown» y entity_picture presente la tarjeta la pide igualmente (precarga).
+     Solo se llama con la impresión o la retirada a la vista. */
   _cover() {
     const cover = this.st("cover");
-    const url = cover && cover.attributes && cover.attributes.entity_picture;
-    if (!url || cover.state === "unavailable") return null;
-    if (!NO_VALUE.includes(cover.state)) return url;
+    if (cover && !NO_VALUE.includes(cover.state) && cover.attributes && cover.attributes.entity_picture) return cover.attributes.entity_picture;
+    return this._probe("cover", this.raw("layer"));
+  }
+  /* Precarga de la imagen de una entidad image.*: devuelve su URL si ya ha cargado y null mientras carga o si
+     ha fallado. Tras un fallo se vuelve a intentar como pronto a los 30 s o al cambiar `retry` (la capa) o la
+     URL, siempre al repintar (sin temporizadores). Sin la entidad o sin entity_picture no pide nada. */
+  _probe(key, retry) {
+    const e = this.st(key);
+    const url = e && e.attributes && e.attributes.entity_picture;
+    if (!url || e.state === "unavailable") return null;
     this._probes = this._probes || new Map();
-    const layer = this.raw("layer");
     let p = this._probes.get(url);
     if (p && p.ok) return url;
-    if (p && (p.ok === null || (Date.now() - p.at < 30000 && p.layer === layer))) return null;   // cargando, o falló hace poco
+    if (p && (p.ok === null || (Date.now() - p.at < 30000 && p.retry === retry))) return null;   // cargando, o falló hace poco
     if (this._probes.size > 8) this._probes.clear();   // la URL cambia con el token de HA
-    p = { ok: null, at: Date.now(), layer };
+    p = { ok: null, at: Date.now(), retry };
     this._probes.set(url, p);
     const img = new Image();
     img.onload = () => { p.ok = true; if (this._hass) this._render(); };
@@ -1253,6 +1267,9 @@ class CentauriImpresionCard extends CentauriBase {
     img.src = url;
     return null;
   }
+  /* Dónde empieza y acaba la pieza en la miniatura (fracción de la altura del cuadro, con
+     background-size: contain). Se mide una vez por imagen; mientras tanto, o si no se puede
+     leer la imagen, se usa el cuadro entero. */
   _bounds(url) {
     this._bbox = this._bbox || new Map();
     if (this._bbox.has(url)) return this._bbox.get(url);
