@@ -77,6 +77,10 @@ Cuando un agente pide algo que necesita OK, HA arranca `script.printer3d_approva
 - **Aprobar** pide confirmación (como Parar) y nombra lo que se va a hacer;
   **Rechazar**, no. Las dos llaman a `script.printer3d_decide` con el id de la
   petición. Si la petición cambia mientras se confirma, la confirmación se anula.
+- Con Aprobar pendiente de confirmar, los ajustes no se pueden cambiar.
+- Al cerrarse la petición, la tarjeta dice unos segundos cómo acabó («Petición
+  rechazada.», «Aprobación enviada: HA ha cerrado la petición.»). Los errores de HA
+  `not_owner` y `plate_occupied` salen en castellano.
 - Con una pieza por retirar, la tarjeta avisa de que HA rechazará la petición y
   deja Aprobar desactivado.
 
@@ -90,15 +94,18 @@ Cuando un agente pide algo que necesita OK, HA arranca `script.printer3d_approva
   esté en `cooling` («Enfriando: cama X °C → sacar por debajo de Y °C», con Y de
   `input_number.printer3d_job_removal_bed`) o en `ready_to_remove` («Lista para
   retirar»). Si `input_text.printer3d_job_result` es `stopped` o `error`, añade
-  «revisa y limpia la placa». El botón **Pieza retirada** (con confirmación) llama a
-  `script.printer3d_part_removed`.
+  «revisa y limpia la placa» (también si el resultado es desconocido, con la píldora
+  «Acabó»). El botón **Pieza retirada** (con confirmación, que avisa si la cama aún
+  está caliente) llama a `script.printer3d_part_removed`; al acabar, la tarjeta dice
+  «Placa libre» unos segundos y se oculta.
 
 ### Precio de las bobinas (CANVAS)
 
 Cada bandeja cargada lleva un campo con el precio en €/kg
 (`input_number.printer3d_aN_price_kg`, de 0 a 200 en pasos de 0,5). Se guarda al
-salir del campo o con Intro; un valor fuera de rango se lleva al límite y se
-redondea al paso. Sin el helper, el campo no sale.
+salir del campo o con Intro y lo confirma debajo («Guardado: 24,5 €/kg»; si se ha
+redondeado al paso, lo dice). Un valor que no es un número o queda fuera de rango
+no se guarda: el campo queda marcado con el motivo. Sin el helper, el campo no sale.
 
 ### Línea de información (Estado)
 

@@ -88,7 +88,7 @@ const BASE_CSS = `
           --line: var(--divider-color, rgba(127,127,127,.25)); --soft: color-mix(in srgb, var(--txt) 4%, transparent); --r: 12px;
           --ok: var(--success-color, #43a047); --warn: var(--warning-color, #ffa000); --bad: var(--error-color, #db4437);
           --ink-acc: color-mix(in srgb, var(--acc) 50%, var(--txt)); --mut2: color-mix(in srgb, var(--mut) 80%, var(--txt)); --ink-ok: color-mix(in srgb, var(--ok) 62%, var(--txt));
-          --ink-warn: color-mix(in srgb, var(--warn) 50%, var(--txt)); --ink-bad: color-mix(in srgb, var(--bad) 70%, var(--txt)); }
+          --ink-warn: color-mix(in srgb, var(--warn) 50%, var(--txt)); --ink-bad: color-mix(in srgb, var(--bad) 55%, var(--txt)); }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   ha-card { padding: 16px; display: grid; gap: 14px; color: var(--txt); container-type: inline-size; }
@@ -183,6 +183,8 @@ class CentauriBase extends HTMLElement {
     const h = Math.floor(v / 60), m = v % 60;
     return m ? `${h} h ${m} min` : `${h} h`;
   }
+  /* Nombre de fichero con cortes posibles tras _ . - (para no partirlo a mitad de palabra) */
+  fileHtml(v) { return this.esc(v).replace(/([_.\-])/g, "$1<wbr>"); }
   esc(v) { return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
   press(key) { return this._hass.callService("button", "press", { entity_id: this.id(key) }); }
   missing() { return !this.st("status"); }
@@ -413,12 +415,15 @@ class CentauriCanvasCard extends CentauriBase {
                background: color-mix(in srgb, var(--acc) 18%, transparent); color: var(--ink-acc); }
         /* Precio de la bobina: campo pequeño con su unidad, a la derecha de la bandeja */
         .price { display: inline-flex; align-items: center; gap: 4px; font-size: .8125rem; color: var(--mut2); white-space: nowrap; }
-        .price input { width: 4.5em; min-height: 36px; padding: 4px 6px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--txt) 35%, transparent);
+        .price input { width: 4.5em; min-height: 36px; padding: 4px 6px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--txt) 55%, transparent);
                        background: var(--card-background-color, transparent); color: var(--txt); font: inherit; font-size: .9375rem;
                        font-variant-numeric: tabular-nums; text-align: right; }
-        .price input:hover { border-color: color-mix(in srgb, var(--txt) 55%, transparent); }
+        .price input:hover { border-color: color-mix(in srgb, var(--txt) 75%, transparent); }
         .price input:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; border-color: var(--acc); }
         .price input[aria-invalid="true"] { border-color: var(--bad); outline: 2px solid var(--bad); }
+        .pmsg { grid-column: 3 / -1; font-size: .8125rem; color: var(--ink-ok); }
+        .pmsg.bad { color: var(--ink-bad); }
+        .pmsg:empty { display: none; }
         @container (max-width: 360px) {
           .tray { grid-template-columns: auto 40px minmax(0, 1fr); }
           .tray .price { grid-column: 3; justify-self: start; }
@@ -428,11 +433,16 @@ class CentauriCanvasCard extends CentauriBase {
         <div class="head"><div class="title"><ha-icon icon="mdi:palette"></ha-icon><span>Bandejas CANVAS</span></div><span class="chipwrap"></span></div>
         <div class="notewrap"></div>
         <ul class="trays"></ul>
-        <div class="errwrap alertwrap" aria-live="polite"></div>
       </ha-card>`;
-      this.$ = { chip: root.querySelector(".chipwrap"), note: root.querySelector(".notewrap"), trays: root.querySelector(".trays"), err: root.querySelector(".errwrap") };
+      this.$ = { chip: root.querySelector(".chipwrap"), note: root.querySelector(".notewrap"), trays: root.querySelector(".trays") };
       this.$.trays.addEventListener("change", (e) => { if (e.target.matches("input[data-tray]")) this._setPrice(e.target); });
-      this.$.trays.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches("input[data-tray]")) e.target.blur(); });
+      this.$.trays.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches("input[data-tray]")) this._setPrice(e.target); });
+      // Al volver a escribir, el aviso de valor no válido se quita
+      this.$.trays.addEventListener("input", (e) => {
+        const i = e.target.dataset && e.target.dataset.tray;
+        if (i) e.target._done = null;
+        if (i && this._pmsg && this._pmsg[i] && this._pmsg[i].bad) { delete this._pmsg[i]; e.target.removeAttribute("aria-invalid"); this._render(); }
+      });
       this._built = true;
     }
     if (!this.st("canvas") && !this.st("a1Type")) {
@@ -467,42 +477,62 @@ class CentauriCanvasCard extends CentauriBase {
       const isActive = active === i - 1;
       // Precio €/kg (helper de HA), solo en las bandejas cargadas y si el helper existe
       const pSt = loaded ? this.st(`a${i}Price`) : null;
-      const price = pSt ? `<label class="price"><input type="text" inputmode="decimal" autocomplete="off" data-tray="${i}"
+      const price = pSt ? `<label class="price"><input type="text" inputmode="decimal" autocomplete="off" data-tray="${i}" aria-describedby="pm${i}"
           aria-label="Precio de la bobina de A${i}, en euros por kilo"><span aria-hidden="true">€/kg</span></label>` : "<span></span>";
+      const msg = pSt ? `<span class="pmsg" id="pm${i}" aria-live="polite"></span>` : "";
       html += `<li class="tray${isActive ? " active" : ""}"${isActive ? ' aria-current="true"' : ""}>
         <span class="slotid">A${i}</span>
         <span class="sw${col ? "" : " empty"}" style="${col ? `background:${col}` : ""}" title="${this.esc(col || "Sin color")}"></span>
         <span class="tinfo"><div class="mat">${loaded ? `<span>${this.esc(main)}</span>` : '<span class="muted">Vacía</span>'}${isActive ? '<span class="tag">En uso</span>' : ""}</div>
           ${det ? `<div class="det">${det}</div>` : ""}</span>
-        ${price}
+        ${price}${msg}
       </li>`;
     }
     // Se repinta solo si cambia algo distinto del precio, para no quitar el foco del campo mientras se escribe
     if (html !== this._html) { this.$.trays.innerHTML = html; this._html = html; }
+    this._pmsg = this._pmsg || {};
+    const now = Date.now();
     this.$.trays.querySelectorAll("input[data-tray]").forEach((inp) => {
-      if (this.shadowRoot.activeElement === inp) return;
-      const v = this.num(`a${inp.dataset.tray}Price`);
+      const i = inp.dataset.tray, m = this._pmsg[i];
+      const live = m && (m.bad || now < m.until);
+      const out = this.shadowRoot.getElementById(`pm${i}`);
+      if (out) { out.textContent = live ? m.text : ""; out.classList.toggle("bad", !!(live && m.bad)); }
+      // Lo que se está escribiendo o un valor rechazado se quedan en el campo para poder corregirlo
+      if (this.shadowRoot.activeElement === inp || (live && m.bad)) return;
+      const v = this.num(`a${i}Price`);
       inp.value = v === null ? "" : this.loc(v, 2);
       inp.removeAttribute("aria-invalid");
     });
-    const pe = this._priceError;
-    this.$.err.innerHTML = pe ? `<div class="alert" role="alert"><ha-icon icon="mdi:alert-circle"></ha-icon>
-      <span>No se pudo guardar el precio de A${pe.tray}: ${this.esc(pe.msg)}. Inténtalo de nuevo.</span></div>` : "";
+  }
+  _priceMsg(i, text, bad = false) {
+    this._pmsg = this._pmsg || {};
+    this._pmsg[i] = { text, bad, until: Date.now() + 5000 };
+    if (!bad) setTimeout(() => this._render(), 5100);
+    this._render();
   }
   _setPrice(inp) {
+    if (inp._done === inp.value) return;   // Intro y luego salir del campo: una sola vez
+    inp._done = inp.value;
     const i = inp.dataset.tray, key = `a${i}Price`;
     const a = (this.st(key) || {}).attributes || {};
     const min = Number(a.min ?? 0), max = Number(a.max ?? 200), step = Number(a.step ?? 0.5) || 0.5;
-    let v = parseFloat(String(inp.value).replace(",", "."));
-    if (!Number.isFinite(v)) { inp.setAttribute("aria-invalid", "true"); return; }
-    v = Math.min(max, Math.max(min, Math.round(v / step) * step));
-    inp.value = this.loc(v, 2);
+    const txt = String(inp.value).trim().replace(",", ".");
+    const typed = /^\d+(\.\d+)?$/.test(txt) ? parseFloat(txt) : NaN;
+    const unit = "€/kg";
+    if (!Number.isFinite(typed)) { inp.setAttribute("aria-invalid", "true"); this._priceMsg(i, "Escribe un número, por ejemplo 24,5. No se ha guardado.", true); return; }
+    if (typed < min || typed > max) {
+      inp.setAttribute("aria-invalid", "true");
+      this._priceMsg(i, `Tiene que estar entre ${this.loc(min, 2)} y ${this.loc(max, 2)} ${unit}. No se ha guardado.`, true);
+      return;
+    }
+    const v = Math.round(typed / step) * step;
     inp.removeAttribute("aria-invalid");
-    if (v === this.num(key)) return;
-    this._priceError = null;
+    inp.value = this.loc(v, 2);
+    inp._done = inp.value;
+    if (v === this.num(key)) { if (this._pmsg && this._pmsg[i]) { delete this._pmsg[i]; this._render(); } return; }
     this.call("input_number", "set_value", { entity_id: this.id(key), value: v })
-      .then(() => { if (this._priceError && this._priceError.tray === i) { this._priceError = null; this._render(); } })
-      .catch((e) => { this._priceError = { tray: i, msg: this.errMsg(e) }; this._render(); });
+      .then(() => this._priceMsg(i, v !== typed ? `Guardado: ${this.loc(v, 2)} ${unit} (redondeado al paso de ${this.loc(step, 2)}).` : `Guardado: ${this.loc(v, 2)} ${unit}.`))
+      .catch((e) => this._priceMsg(i, `No se pudo guardar: ${this.errMsg(e)}. Inténtalo de nuevo.`, true));
   }
 }
 
@@ -547,12 +577,13 @@ class CentauriImpresionCard extends CentauriBase {
       .thumb.nopic .ph { display: grid; }
       .thumb .ph ha-icon { --mdc-icon-size: 32px; }
       @media (prefers-reduced-motion: reduce) { .thumb .on, .thumb .edge { transition: none; } }
-      .file { font-weight: 500; overflow-wrap: anywhere; }
+      .file { font-weight: 500; overflow-wrap: break-word; }
       .pct { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: .875rem; color: var(--mut); margin: 8px 0 6px; }
       .pct b { color: var(--txt); font-size: 1.25rem; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
       .pct span { text-align: right; }
       .confirm { font-size: .875rem; color: var(--ink-bad); margin: -4px 0 0; }
       .confirm:empty { display: none; }
+      .confirm.neutral { color: var(--txt); }
       .btn.primary { --pri: color-mix(in srgb, var(--acc) 70%, #000); background: var(--pri); border-color: var(--pri); color: #fff; font-weight: 500; }
       .btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--pri) 85%, #000); }
 
@@ -582,6 +613,11 @@ class CentauriImpresionCard extends CentauriBase {
       .rsum .kpis:empty { display: none; }
       .rsum .kpis:not(:empty) + .phrase { margin-top: 8px; color: var(--mut2); font-size: .875rem; }
       .rwarn { display: grid; gap: 8px; }
+      .sec .hint { font-weight: 400; }
+      /* Cómo acabó la última acción (rechazada, placa libre…), unos segundos */
+      .outcome { border-radius: var(--r); padding: 10px 12px; display: flex; gap: 8px; align-items: center; font-size: .9375rem;
+                 background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ink-ok); outline: none; }
+      .outcome:empty { display: none; }
       .rwarn:empty { display: none; }
       /* Ajustes: interruptores (fila entera pulsable) y velocidad como grupo de botones */
       .radj { display: grid; gap: 4px; }
@@ -590,7 +626,7 @@ class CentauriImpresionCard extends CentauriBase {
       .opt:hover:not(:disabled) { background: color-mix(in srgb, var(--txt) 8%, transparent); }
       .opt:disabled { cursor: default; }
       .opt:disabled > span:first-child { color: var(--mut2); }
-      .opt .tg { flex: none; position: relative; width: 40px; height: 24px; border-radius: 12px; background: color-mix(in srgb, var(--txt) 30%, transparent); transition: background-color .2s; }
+      .opt .tg { flex: none; position: relative; width: 40px; height: 24px; border-radius: 12px; background: color-mix(in srgb, var(--txt) 55%, transparent); transition: background-color .2s; }
       .opt .tg::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff;
                         box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .2s; }
       .opt[aria-checked="true"] .tg { background: color-mix(in srgb, var(--acc) 70%, #000); }
@@ -601,9 +637,11 @@ class CentauriImpresionCard extends CentauriBase {
       .spd .lbl { display: block; font-size: .9375rem; margin: 4px 0 8px; }
       .seg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
       @container (max-width: 440px) { .seg { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-      .seg button { min-height: 40px; border-radius: 8px; border: 1px solid var(--line); background: var(--card-background-color, transparent); color: var(--txt);
+      .seg button { min-height: 40px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--txt) 55%, transparent); background: var(--card-background-color, transparent); color: var(--txt);
                     font: inherit; font-size: .875rem; cursor: pointer; padding: 4px 6px; overflow-wrap: anywhere; }
-      .seg button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--txt) 40%, transparent); }
+      .seg button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--txt) 75%, transparent); }
+      .opt[aria-disabled="true"], .seg button[aria-disabled="true"], .btn[aria-disabled="true"] { cursor: progress; }
+      .btn[aria-disabled="true"] { opacity: .7; }
       .seg button[aria-pressed="true"] { border: 2px solid var(--acc); background: color-mix(in srgb, var(--acc) 14%, transparent); color: var(--ink-acc); font-weight: 500; }
       .seg button:disabled { cursor: default; opacity: .6; }
       @media (prefers-reduced-motion: reduce) { .opt .tg, .opt .tg::after { transition: none; } }
@@ -620,6 +658,8 @@ class CentauriImpresionCard extends CentauriBase {
       /* Retirada de la pieza */
       .rm { border-radius: var(--r); padding: 12px; display: grid; gap: 10px; background: color-mix(in srgb, var(--acc) 10%, transparent); }
       .rm.ready { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+      .rm.check { background: color-mix(in srgb, var(--warn) 14%, transparent); }
+      .rm.check .rmt ha-icon { color: var(--ink-warn); }
       .rm .rmt { display: flex; gap: 8px; align-items: flex-start; font-weight: 500; font-size: 1rem; }
       .rm .rmt ha-icon { flex: none; --mdc-icon-size: 22px; color: var(--ink-acc); }
       .rm.ready .rmt ha-icon { color: var(--ink-ok); }
@@ -633,12 +673,13 @@ class CentauriImpresionCard extends CentauriBase {
     <ha-card class="card">
       <div class="head"><div class="title"><ha-icon icon="mdi:printer-3d"></ha-icon><span>Impresión</span></div><span class="chipwrap"></span></div>
       <div class="notewrap"></div>
+      <div class="outcome" role="status" tabindex="-1"></div>
       <section class="req" hidden aria-labelledby="rwho">
         <div class="thumb nopic rthumb" role="img" aria-label="Sin vista previa de la pieza"><div class="ph"><ha-icon icon="mdi:image-off-outline"></ha-icon><span>Sin vista previa</span></div></div>
         <div class="rhead"><div class="who" id="rwho"><ha-icon icon="mdi:account-clock-outline"></ha-icon><span class="whot"></span></div><div class="file rfile"></div></div>
         <div class="rtrays"><div class="sec">Bandejas cargadas que usará</div><ul class="trays ro"></ul></div>
         <div class="rsum"><div class="sec">Según el agente</div><div class="kpis"></div><p class="phrase"></p></div>
-        <div class="radj"><div class="sec">Ajustes de la impresión</div>
+        <div class="radj"><div class="sec">Ajustes de la impresión <span class="hint">· se aplican al aprobar</span></div>
           <button class="opt lev" type="button" role="switch"><span>Nivelar la cama antes de imprimir</span><span class="tg" aria-hidden="true"></span></button>
           <div class="spd" role="group" aria-labelledby="spdl"><span class="lbl" id="spdl">Velocidad</span><div class="seg"></div></div>
           <button class="opt lig" type="button" role="switch"><span>Luz de la cámara encendida al imprimir</span><span class="tg" aria-hidden="true"></span></button>
@@ -678,7 +719,7 @@ class CentauriImpresionCard extends CentauriBase {
       </div>
     </ha-card>`;
     const q = (s) => root.querySelector(s);
-    this.$ = { card: q("ha-card"), chip: q(".chipwrap"), note: q(".notewrap"), body: q(".main"), thumb: q(".mthumb"), dim: q(".mthumb .dim"), on: q(".mthumb .on"),
+    this.$ = { card: q("ha-card"), outcome: q(".outcome"), chip: q(".chipwrap"), note: q(".notewrap"), body: q(".main"), thumb: q(".mthumb"), dim: q(".mthumb .dim"), on: q(".mthumb .on"),
                edge: q(".mthumb .edge"), file: q(".mfile"), pctwrap: q(".pctwrap"), p: q(".p"), lay: q(".lay"), barWrap: q(".bar"), bar: q(".bar > div"), kpis: q(".mk"),
                btns: q(".pbtns"), pause: q(".pause"), resume: q(".resume"), cancel: q(".cancel"), stop: q(".stop"), stopTxt: q(".stop span"), confirm: q(".pconfirm"),
                job: q(".job"), jobTrays: q(".job .trays"), facts: q(".facts"),
@@ -690,9 +731,9 @@ class CentauriImpresionCard extends CentauriBase {
     this.$.pause.addEventListener("click", () => this._send("pause"));
     this.$.resume.addEventListener("click", () => this._send("resume"));
     this.$.stop.addEventListener("click", () => this._confirmOr("stop", () => { this._disarm(); this._send("stop"); }));
-    this.$.approve.addEventListener("click", () => this._confirmOr("approve", () => this._decide("approve")));
-    this.$.reject.addEventListener("click", () => this._decide("reject"));
-    this.$.removed.addEventListener("click", () => this._confirmOr("removed", () => this._partRemoved()));
+    this.$.approve.addEventListener("click", () => { if (!this._deciding) this._confirmOr("approve", () => this._decide("approve")); });
+    this.$.reject.addEventListener("click", () => { if (!this._deciding) this._decide("reject"); });
+    this.$.removed.addEventListener("click", () => { if (!this._removing) this._confirmOr("removed", () => this._partRemoved()); });
     for (const b of [this.$.cancel, this.$.rcancel, this.$.mcancel]) b.addEventListener("click", () => this._disarm());
     this.$.lev.addEventListener("click", () => this._toggle("jobLeveling"));
     this.$.lig.addEventListener("click", () => this._toggle("jobLight"));
@@ -739,7 +780,12 @@ class CentauriImpresionCard extends CentauriBase {
     for (const k of Object.keys(this._busy)) if (this.raw(k) !== this._busy[k].from || now > this._busy[k].until) delete this._busy[k];
 
     const req = this._request();
-    if (this._deciding && (!req || req.rid !== this._deciding.rid || now > this._deciding.until)) this._deciding = null;
+    // La petición que se estaba decidiendo ya no está: HA la ha resuelto. Se dice cómo acabó unos segundos.
+    if (this._deciding && (!req || req.rid !== this._deciding.rid)) {
+      this._setOutcome(this._deciding.decision === "approve" ? "Aprobación enviada: HA ha cerrado la petición." : "Petición rechazada.");
+      this._deciding = null;
+    }
+    if (this._deciding && now > this._deciding.until) this._deciding = null;
     if (this._decideError && (!req || req.rid !== this._decideError.rid)) this._decideError = null;
 
     const connected = !this.missing() && !this.offline();
@@ -750,11 +796,12 @@ class CentauriImpresionCard extends CentauriBase {
     const removal = REMOVAL.includes(phase) && !ACTIVE.includes(s);
     const printView = connected && running && !removal;
     const showBody = printView || removal;
-    if (!removal && this._removing) this._removing = null;
+    if (!removal && this._removing) { this._setOutcome("Placa libre: ya se puede imprimir otra vez."); this._removing = null; }
+    const outcome = this._outcome && now < this._outcome.until ? this._outcome.text : "";
     if (!removal && this._removeError) this._removeError = null;
 
     // Se oculta solo si no hay nada que enseñar: ni impresión, ni retirada pendiente, ni petición (salvo show_idle o el editor de HA)
-    const idle = connected && !showBody && !req;
+    const idle = connected && !showBody && !req && !outcome;
     const hide = idle && !this._config.show_idle && !this.preview;
     this.hidden = hide;
     this.style.display = hide ? "none" : "";
@@ -762,14 +809,17 @@ class CentauriImpresionCard extends CentauriBase {
     this.$.chip.innerHTML = removal ? this._resultChip()
       : req && !printView ? `<span class="chip warn">Pendiente de OK</span>` : this.statusChip();
 
-    // Avisos generales
-    const err = printView ? this.errorText() : "";
+    // Cómo acabó la última decisión o la retirada (región role="status")
+    if (this.$.outcome.textContent !== outcome) this.$.outcome.textContent = outcome;
+
+    // Avisos generales (en la retirada también, para ver la causa de un error)
+    const err = printView || removal ? this.errorText() : "";
     const VERB = { pause: "pausar", resume: "reanudar", stop: "parar" };
     const se = this._sendError;
     let note = "";
     if (this.missing() && !removal) note = this.missingNote();
     else if (this.offline() && !removal) note = `<div class="note"><ha-icon icon="mdi:lan-disconnect"></ha-icon><span>Sin conexión con la impresora.</span></div>`;
-    else if (!showBody && !req) note = `<div class="note"><ha-icon icon="mdi:printer-3d-off"></ha-icon><span>No hay ninguna impresión en marcha.</span></div>`;
+    else if (!showBody && !req && !outcome) note = `<div class="note"><ha-icon icon="mdi:printer-3d-off"></ha-icon><span>No hay ninguna impresión en marcha.</span></div>`;
     note += (err ? `<div class="alert" role="alert"><ha-icon icon="mdi:alert-circle"></ha-icon><span>${this.esc(err)}</span></div>` : "") +
       (se && printView ? `<div class="alert" role="alert"><ha-icon icon="mdi:alert-circle"></ha-icon>
         <span>No se pudo ${VERB[se.key]}: ${this.esc(se.msg)}. Inténtalo de nuevo.</span></div>` : "");
@@ -784,8 +834,27 @@ class CentauriImpresionCard extends CentauriBase {
     if (this._armed === "stop" && !(printView && (ACTIVE.includes(s) || s === "error"))) this._disarm();
     if (this._armed === "approve" && (!req || req.rid !== this._armedRid || !!this._deciding || removal)) this._disarm();
     if (this._armed === "removed" && !removal) this._disarm();
+    if (outcome && this._outcome.focus) {
+      // El botón pulsado ha desaparecido: el foco pasa al mensaje para no caer al principio de la página
+      this._outcome.focus = false;
+      const a = this.shadowRoot.activeElement;
+      if (!a || a.closest("[hidden]") || a.disabled) this.$.outcome.focus();
+    }
   }
 
+  _setOutcome(text) {
+    const inCard = !!this.shadowRoot.activeElement;
+    this._outcome = { text, until: Date.now() + 5000, focus: inCard };
+    clearTimeout(this._ot);
+    this._ot = setTimeout(() => this._render(), 5100);
+  }
+  /* Error de HA al decidir, en castellano; «Inténtalo de nuevo» solo si puede ser pasajero */
+  _decideErrorText(e) {
+    const verb = { approve: "aprobar", reject: "rechazar" }[e.decision] || "cambiar el ajuste";
+    if (/not_owner/i.test(e.msg)) return "Solo la persona autorizada puede decidir esta petición.";
+    if (/plate_occupied/i.test(e.msg)) return "Hay una pieza en la placa: retírala primero.";
+    return `No se pudo ${verb}: ${e.msg}. Inténtalo de nuevo.`;
+  }
   _resultChip() {
     const r = this.text("jobResult");
     if (r === "stopped") return `<span class="chip warn">Parada</span>`;
@@ -804,7 +873,7 @@ class CentauriImpresionCard extends CentauriBase {
     $.req.classList.toggle("compact", compact);
     const agent = req.agent ? req.agent.charAt(0).toUpperCase() + req.agent.slice(1) : "Un agente";
     $.whot.textContent = `${agent} pide ${A.verb}`;
-    $.rfile.textContent = req.file;
+    $.rfile.innerHTML = this.fileHtml(req.file);
     $.rfile.hidden = !req.file;
 
     // Bandejas (las cargadas de verdad, según HA)
@@ -819,7 +888,7 @@ class CentauriImpresionCard extends CentauriBase {
     if (sum.grams) k.push(["mdi:weight-gram", "Filamento", this.approxTxt(sum.grams, `${this.loc(sum.grams.v, 1)} g`)]);
     if (sum.cost) k.push(["mdi:currency-eur", "Coste", this.approxTxt(sum.cost, `${this.loc(sum.cost.v, 2, 2)} €`)]);
     const kh = k.map(([i, l, v]) => [i, l, this.esc(v)]);
-    if (sum.removal) kh.push(["mdi:hand-back-left-outline", "Retirar con cama", `&lt; ${this.esc(this.loc(sum.removal.v, 1))} °C${sum.removal.def ? '<small class="def">por defecto</small>' : ""}`]);
+    if (sum.removal) kh.push(["mdi:hand-back-left-outline", "Retirar con la cama", `bajo ${this.esc(this.loc(sum.removal.v, 1))} °C${sum.removal.def ? '<small class="def">por defecto</small>' : ""}`]);
     $.rkpis.innerHTML = this.kpis(kh);
     $.rkpis.classList.toggle("four", kh.length === 4);
     const adjKeys = /^(nivelado|velocidad|luz)$/i;
@@ -831,7 +900,8 @@ class CentauriImpresionCard extends CentauriBase {
     const can = this.canDecide();
     $.radj.hidden = !isPrint;
     if (isPrint) {
-      const lock = !can || !!this._deciding;
+      // Con Aprobar pendiente de confirmar, los ajustes no se tocan: la confirmación nombra los que se aplicarán
+      const lock = !can || !!this._deciding || this._armed === "approve";
       this._switch($.lev, "jobLeveling", lock);
       this._switch($.lig, "jobLight", lock);
       this._renderSpeed(lock);
@@ -841,7 +911,7 @@ class CentauriImpresionCard extends CentauriBase {
     const w = [];
     if (blocked) w.push(`<div class="alert"><ha-icon icon="mdi:alert"></ha-icon><span>Hay una pieza en la placa: HA rechazará esta petición hasta que la retires.</span></div>`);
     if (this._decideError) w.push(`<div class="alert" role="alert"><ha-icon icon="mdi:alert-circle"></ha-icon>
-      <span>No se pudo ${{ approve: "aprobar", reject: "rechazar" }[this._decideError.decision] || "cambiar el ajuste"}: ${this.esc(this._decideError.msg)}. Inténtalo de nuevo.</span></div>`);
+      <span>${this.esc(this._decideErrorText(this._decideError))}</span></div>`);
     if (!can) w.push(`<div class="note"><ha-icon icon="mdi:account-lock-outline"></ha-icon><span>Esta petición la aprueba o rechaza otra persona.</span></div>`);
     const wh = w.join("");
     if ($.rwarn._h !== wh) { $.rwarn.innerHTML = wh; $.rwarn._h = wh; }
@@ -852,14 +922,17 @@ class CentauriImpresionCard extends CentauriBase {
     const d = this._deciding && this._deciding.decision;
     $.reject.hidden = armed;
     $.rcancel.hidden = !armed;
-    $.reject.disabled = !!d;
-    $.approve.disabled = !!d || blocked;
+    // Mientras HA decide: aria-disabled (el foco se queda en el botón y luego pasa al mensaje de cómo acabó)
+    $.reject.setAttribute("aria-disabled", String(!!d));
+    $.approve.setAttribute("aria-disabled", String(!!d));
+    $.approve.disabled = blocked;
     $.reject.lastElementChild.textContent = d === "reject" ? "Rechazando…" : "Rechazar";
     $.approveTxt.textContent = d === "approve" ? A.busy : armed ? A.yes : "Aprobar";
     $.approve.classList.toggle("primary", !A.danger);
     $.approve.classList.toggle("danger", !!A.danger);
     $.approve.classList.toggle("armed", armed && !!A.danger);
-    $.rconfirm.textContent = armed ? this._armText : "";
+    $.rconfirm.textContent = armed ? this._approveText(req) : "";
+    $.rconfirm.classList.toggle("neutral", !A.danger);
     const sumEmpty = !kh.length && !extra.length;
     $.req.querySelector(".rsum").hidden = sumEmpty;
     this._areas($.req, "head", [["trays", compact ? null : $.req.querySelector(".rtrays")], ["sum", $.req.querySelector(".rsum")], ["adj", compact ? null : $.radj],
@@ -885,8 +958,10 @@ class CentauriImpresionCard extends CentauriBase {
     const exists = !!this.st(key) && v !== "unavailable";
     btn.hidden = !exists;
     btn.setAttribute("aria-checked", String(v === "on"));
+    // Mientras HA confirma el cambio: aria-disabled (no disabled), para que el foco no se pierda
     const busy = !!this._busy[key];
-    btn.disabled = lock || busy;
+    btn.disabled = lock;
+    btn.setAttribute("aria-disabled", String(busy));
     btn.setAttribute("aria-busy", String(busy));
   }
   _renderSpeed(lock) {
@@ -903,10 +978,12 @@ class CentauriImpresionCard extends CentauriBase {
     const busy = !!this._busy.jobSpeed;
     this.$.seg.querySelectorAll("button").forEach((b) => {
       b.setAttribute("aria-pressed", String(b.dataset.opt === st.state));
-      b.disabled = lock || busy;
+      b.disabled = lock;
+      b.setAttribute("aria-disabled", String(busy));
     });
   }
   _toggle(key) {
+    if (this._busy[key] || this._armed === "approve") return;
     const from = this.raw(key);
     this._busy[key] = { from, until: Date.now() + 5000 };
     this._render();
@@ -915,7 +992,7 @@ class CentauriImpresionCard extends CentauriBase {
     setTimeout(() => this._render(), 5100);
   }
   _speed(option) {
-    if (option === this.raw("jobSpeed")) return;
+    if (option === this.raw("jobSpeed") || this._busy.jobSpeed || this._armed === "approve") return;
     this._busy.jobSpeed = { from: this.raw("jobSpeed"), until: Date.now() + 5000 };
     this._render();
     this.call("input_select", "select_option", { entity_id: this.id("jobSpeed"), option })
@@ -951,7 +1028,7 @@ class CentauriImpresionCard extends CentauriBase {
       this._armedAt = Date.now();
       this._armedRid = req && req.rid;
       this._armText = kind === "approve" ? this._approveText(req)
-        : kind === "removed" ? "¿Has retirado la pieza y la placa está libre? Después HA ya deja imprimir otra vez."
+        : kind === "removed" ? this._removedText()
         : this.has("file") ? `¿Parar «${this.raw("file")}»? No se puede reanudar después.` : "¿Parar la impresión? No se puede reanudar después.";
       this._t = setTimeout(() => this._disarm(), kind === "stop" ? 6000 : 10000);
       this._render();
@@ -960,6 +1037,13 @@ class CentauriImpresionCard extends CentauriBase {
     }
     if (Date.now() - this._armedAt < 600) return;   // un doble clic no confirma
     run();
+  }
+  _removedText() {
+    const bed = this.num("bed"), lim = this.num("jobRemovalBed");
+    const hot = this.raw("jobPhase") === "cooling";
+    return hot && bed !== null && lim !== null
+      ? `La cama aún está a ${Math.round(bed)} °C (se retira por debajo de ${Math.round(lim)} °C). ¿Has retirado ya la pieza y la placa está libre?`
+      : "¿Has retirado la pieza y la placa está libre? Después HA ya deja imprimir otra vez.";
   }
   _cancelOf(kind) { return { stop: this.$.cancel, approve: this.$.rcancel, removed: this.$.mcancel }[kind]; }
   _mainOf(kind) { return { stop: this.$.stop, approve: this.$.approve, removed: this.$.removed }[kind]; }
@@ -979,7 +1063,7 @@ class CentauriImpresionCard extends CentauriBase {
     const cover = this.st("cover");
     const pic = cover && !NO_VALUE.includes(cover.state) && cover.attributes.entity_picture;
     this._fill(pic, s, removal);
-    $.file.textContent = this.has("file") ? this.raw("file") : (this._job() || { sum: {} }).sum.file || "Sin fichero";
+    $.file.innerHTML = this.fileHtml(this.has("file") ? this.raw("file") : (this._job() || { sum: {} }).sum.file || "Sin fichero");
     $.pctwrap.hidden = removal;
     const pct = this.num("progress");
     $.p.textContent = pct !== null ? `${Math.round(pct)} %` : "—";
@@ -1044,7 +1128,7 @@ class CentauriImpresionCard extends CentauriBase {
     if (sum.time) f.push(["Tiempo previsto", this.approxTxt(sum.time, this.minutes(sum.time.v))]);
     if (sum.grams) f.push(["Filamento previsto", this.approxTxt(sum.grams, `${this.loc(sum.grams.v, 1)} g`)]);
     if (sum.cost) f.push(["Coste previsto", this.approxTxt(sum.cost, `${this.loc(sum.cost.v, 2, 2)} €`)]);
-    if (sum.removal) f.push(["Retirar con cama", `< ${this.loc(sum.removal.v, 1)} °C${sum.removal.def ? " (por defecto)" : ""}`]);
+    if (sum.removal) f.push(["Retirar con la cama", `bajo ${this.loc(sum.removal.v, 1)} °C${sum.removal.def ? " (por defecto)" : ""}`]);
     const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
     for (const [k, v] of sum.pairs) f.push([cap(k), /^velocidad$/i.test(k) ? SPEED[v] || v : cap(v)]);
     if (sum.rest.length) f.push(["Además", sum.rest.join(" · ")]);
@@ -1057,7 +1141,10 @@ class CentauriImpresionCard extends CentauriBase {
     const phase = this.raw("jobPhase"), ready = phase === "ready_to_remove";
     const bed = this.num("bed"), lim = this.num("jobRemovalBed");
     const t = (v) => `${Math.round(v)} °C`;
-    $.rm.classList.toggle("ready", ready);
+    const r = this.text("jobResult");
+    $.rm.classList.toggle("ready", ready && r === "complete");
+    $.rm.classList.toggle("check", ready && r !== "complete");
+    $.removed.classList.toggle("primary", ready);
     $.rmIcon.setAttribute("icon", ready ? "mdi:check-circle-outline" : "mdi:thermometer-chevron-down");
     if (ready) {
       $.rmt.textContent = "Lista para retirar";
@@ -1067,7 +1154,6 @@ class CentauriImpresionCard extends CentauriBase {
         : lim !== null ? `Enfriando: sacar por debajo de ${t(lim)}` : "Enfriando la cama";
       $.rms.textContent = "Espera a que la cama se enfríe para despegar la pieza sin forzarla.";
     }
-    const r = this.text("jobResult");
     $.rmw.textContent = r === "stopped" ? "Se paró antes de acabar: revisa y limpia la placa."
       : r === "error" ? "Acabó con un error: revisa y limpia la placa."
       : r === "complete" ? "" : "No consta cómo acabó: revisa y limpia la placa.";
@@ -1077,9 +1163,10 @@ class CentauriImpresionCard extends CentauriBase {
     $.rmBtns.hidden = !can || !this.st("partRemoved");
     $.rmBtns.classList.toggle("single", !armed);
     $.mcancel.hidden = !armed;
-    $.removed.disabled = !!this._removing;
+    $.removed.setAttribute("aria-disabled", String(!!this._removing));
     $.removedTxt.textContent = this._removing ? "Avisando a HA…" : armed ? "Sí, ya está retirada" : "Pieza retirada";
-    $.mconfirm.textContent = armed ? this._armText
+    $.mconfirm.classList.toggle("neutral", ready);
+    $.mconfirm.textContent = armed ? this._removedText()
       : this._removeError ? `No se pudo avisar a HA: ${this._removeError}. Inténtalo de nuevo.` : "";
   }
   _partRemoved() {

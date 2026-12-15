@@ -59,11 +59,11 @@
   <section><h2>Estado</h2><div class="row" data-card="centauri-estado-card"
     data-scns="printing:Imprimiendo (con la línea de info),paused:En pausa,idle:Lista (en reposo; USB no),noinfo:Imprimiendo con show_info: false,error:Error,offline:Desconectada,nodata:Sin datos (prefix mal)"></div></section>
   <section><h2>CANVAS</h2><div class="row" data-card="centauri-canvas-card"
-    data-scns="printing:4 bandejas con precio €/kg (A3 en uso; A4 vacía),canvasoff:CANVAS no conectada,nodata:Sin datos (prefix mal)"></div></section>
+    data-scns="printing:4 bandejas con precio €/kg (A3 en uso; las mismas de las peticiones),canvasoff:CANVAS no conectada (A4 vacía),nodata:Sin datos (prefix mal)"></div></section>
   <section><h2>Impresión a dos columnas · peticiones, trabajo aprobado y retirada</h2><div class="row wide" data-card="centauri-impresion-card" data-idpre="impresion2"
     data-scns="req1:Petición de imprimir (1 bandeja),req4:Petición de imprimir (4 bandejas; coste ≈),reqpreheat:Petición de precalentar (impresora en reposo),reqstop:Petición de parar (imprimiendo con trabajo aprobado),reqresume:Petición de reanudar (en pausa),job:Imprimiendo con trabajo aprobado,jobcut:Trabajo con resumen recortado a 255 (fichero largo),cooling:Acabada y enfriando (cama 41 °C; límite 30 °C),ready:Lista para retirar (28 °C),rmstopped:Parada y lista para retirar (revisar la placa),rmerror:Acabó con error y enfriando,rmunknown:Lista para retirar con resultado desconocido,plate:Petición de imprimir con la placa ocupada,noapprover:Petición vista por quien no decide (approvers)"></div></section>
   <section><h2>Impresión a una columna · peticiones, trabajo aprobado y retirada</h2><div class="row" data-card="centauri-impresion-card"
-    data-scns="req1:Petición de imprimir (1 bandeja),req4:Petición de imprimir (4 bandejas; coste ≈),reqpreheat:Petición de precalentar,reqstop:Petición de parar (imprimiendo),reqresume:Petición de reanudar (en pausa),job:Imprimiendo con trabajo aprobado,jobcut:Resumen recortado a 255,cooling:Acabada y enfriando,ready:Lista para retirar,rmstopped:Parada y lista para retirar,rmerror:Acabó con error y enfriando,rmunknown:Resultado desconocido,plate:Petición con la placa ocupada,noapprover:Petición vista por quien no decide,sinpeticion:Sin petición y en reposo (se oculta: aquí no debe verse nada)"></div></section>
+    data-scns="req1:Petición de imprimir (1 bandeja),req4:Petición de imprimir (4 bandejas; coste ≈),reqpreheat:Petición de precalentar,reqstop:Petición de parar (imprimiendo),reqresume:Petición de reanudar (en pausa),job:Imprimiendo con trabajo aprobado,jobcut:Resumen recortado a 255,cooling:Acabada y enfriando,ready:Lista para retirar,rmstopped:Parada y lista para retirar,rmerror:Acabó con error y enfriando,rmunknown:Resultado desconocido,plate:Petición con la placa ocupada,noapprover:Petición vista por quien no decide,notowner:HA responde not_owner al decidir,sinpeticion:Sin petición y en reposo (se oculta: aquí no debe verse nada)"></div></section>
   <section><h2>Impresión a dos columnas · relleno</h2><div class="row wide" data-card="centauri-impresion-card" data-idpre="impresion2"
     data-scns="printing:Relleno al 42 % (capa 130 de 310),prep:Preparándose (capa 0: miniatura completa),p30:Relleno al 30 %,p70:Relleno al 70 %,p100:Relleno al 100 %,nocover:Sin miniatura (42 %)"></div></section>
   <section><h2>Impresión a una columna</h2><div class="row" data-card="centauri-impresion-card"
@@ -150,13 +150,14 @@ const now = Date.now();
 const trays = () => ({
   [`binary_sensor.${P}_canvas_connected`]: S("on"),
   [`sensor.${P}_active_tray_id`]: S("02"),
-  [`sensor.${P}_a1_color`]: S("#F5F5F0"), [`sensor.${P}_a1_name`]: S("PLA Basic Blanco"),
+  [`sensor.${P}_a1_color`]: S("#000000"), [`sensor.${P}_a1_name`]: S("PLA"),
   [`sensor.${P}_a1_attributes`]: S("PLA", { brand: "ELEGOO", nozzle_temp_range: "190-230", bed_temp_range: "50-60", diameter: 1.75, enabled: true }),
   [`sensor.${P}_a2_color`]: S("#1A1A1A"), [`sensor.${P}_a2_name`]: S("PETG Negro"),
   [`sensor.${P}_a2_attributes`]: S("PETG", { brand: "ELEGOO", nozzle_temp_range: "230-260", bed_temp_range: "70-80", diameter: 1.75, enabled: true }),
   [`sensor.${P}_a3_color`]: S("#D32F2F"), [`sensor.${P}_a3_name`]: S("PLA Rojo"),
   [`sensor.${P}_a3_attributes`]: S("PLA", { brand: "Genérica", nozzle_temp_range: "190-220", bed_temp_range: "55-60", diameter: 1.75, enabled: true }),
-  [`sensor.${P}_a4_color`]: S("unknown"), [`sensor.${P}_a4_name`]: S("unknown"), [`sensor.${P}_a4_attributes`]: S("unknown"),
+  [`sensor.${P}_a4_color`]: S("#1E5AA8"), [`sensor.${P}_a4_name`]: S("PLA Matte Azul"),
+  [`sensor.${P}_a4_attributes`]: S("PLA", { brand: "Genérica", nozzle_temp_range: "190-220", bed_temp_range: "55-60", diameter: 1.75, enabled: true }),
 });
 /* Helpers de HA para peticiones, trabajo aprobado, retirada y precios (prefijo printer3d) */
 const H = "printer3d";
@@ -178,8 +179,8 @@ const helpers = () => ({
 const REQ1 = { id: "c65f4f1ffa53", agent: "aule", file: "aule_all_in_one_pla.gcode", trays: "T0 → A1: PLA PLA #000000",
                summary: "114 min · 44.5 g · T0 PLA #000000 · 1.11 € · Retirar con cama < 30 °C (por defecto)" };
 const REQ4 = { id: "7d21b09e4c3a", agent: "aule", file: "aule_organizador_4_colores.gcode",
-               trays: "T0 → A1: PLA PLA Basic Blanco #F5F5F0 | T1 → A2: PETG PETG Negro #1A1A1A | T2 → A3: PLA PLA Rojo #D32F2F | T3 → A4: PLA PLA Matte Azul #1E5AA8",
-               summary: "312 min · 128.6 g · T0 PLA #F5F5F0 · T1 PETG #1A1A1A · T2 PLA #D32F2F · T3 PLA #1E5AA8 · ≈ 3.18 € · Retirar con cama < 35 °C" };
+               trays: "T0 → A1: PLA PLA #000000 | T1 → A2: PETG PETG Negro #1A1A1A | T2 → A3: PLA PLA Rojo #D32F2F | T3 → A4: PLA PLA Matte Azul #1E5AA8",
+               summary: "312 min · 128.6 g · T0 PLA #000000 · T1 PETG #1A1A1A · T2 PLA #D32F2F · T3 PLA #1E5AA8 · ≈ 3.18 € · Retirar con cama < 35 °C" };
 /* Fichero de nombre largo: el resumen del trabajo pasa de 255 caracteres y HA lo recorta */
 const REQLONG = { id: "a0b1c2d3e4f5", agent: "aule", file: "aule_soporte_modular_para_auriculares_con_bandeja_portacables_y_gancho_reforzado_version_final_revisada_v7_0.2mm_PLA_PETG_multicolor_4h.gcode",
                   trays: REQ4.trays, summary: REQ4.summary };
@@ -284,7 +285,8 @@ const SCN = {
                  [`sensor.${P}_end_time`]: S(at(3, 11, 40).toISOString(), { device_class: "timestamp" }) }),
   fallo: printing,
   idleshow: () => ({ ...printing(), ...idleOver() }),
-  canvasoff: () => ({ ...printing(), [`binary_sensor.${P}_canvas_connected`]: S("off") }),
+  canvasoff: () => ({ ...printing(), [`binary_sensor.${P}_canvas_connected`]: S("off"),
+    [`sensor.${P}_a4_color`]: S("unknown"), [`sensor.${P}_a4_name`]: S("unknown"), [`sensor.${P}_a4_attributes`]: S("unknown") }),
   // Peticiones pendientes
   req1: () => ({ ...printing(), ...idleOver(), ...pend("request_print") }),
   req4: () => ({ ...printing(), ...idleOver(), ...pend("request_print", REQ4) }),
@@ -302,6 +304,7 @@ const SCN = {
   rmerror: () => finished("cooling", "error", 52.4, 180),
   rmunknown: () => ({ ...finished("ready_to_remove", "complete", 26.9), [`input_text.${H}_job_result`]: S("unknown") }),
   plate: () => ({ ...finished("cooling", "complete", 41.2), ...pend("request_print", REQ4) }),
+  notowner: () => ({ ...printing(), ...idleOver(), ...pend("request_print") }),
   sinpeticion: () => ({ ...printing(), ...idleOver() }),
   nodata: () => ({}),
 };
@@ -324,7 +327,7 @@ function makeHass(states, el) {
     },
     callService(domain, service, data) {
       logCall(el, domain, service, data);
-      if (el.dataset.fail) return Promise.reject(new Error("La impresora no responde"));
+      if (el.dataset.fail) return Promise.reject(new Error(el.dataset.fail === "1" ? "La impresora no responde" : el.dataset.fail));
       // Simula la respuesta de HA o de la impresora un poco después
       const next = { ...hass.states };
       const id = data.entity_id, st = `sensor.${P}_estado_de_impresion`;
@@ -383,6 +386,7 @@ document.querySelectorAll("[data-card]").forEach((row) => {
     box.appendChild(el);
     row.appendChild(box);
     if (scn === "fallo") el.dataset.fail = "1";
+    if (scn === "notowner") el.dataset.fail = "not_owner";
     el.setConfig({ prefix: scn === "nodata" ? "otra_impresora" : P, ...(scn === "idleshow" ? { show_idle: true } : {}),
                    ...(scn === "noinfo" ? { show_info: false } : {}),
                    ...(scn === "noapprover" ? { approvers: ["usr_otra_persona"] } : {}) });
