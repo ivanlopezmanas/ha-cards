@@ -8,7 +8,8 @@
   Página de pruebas de centauri-card con un `hass` simulado. Datos de ejemplo, no de ninguna casa.
   Servir la raíz del repo en local (p. ej. `python3 -m http.server 8766 --bind 127.0.0.1`) y abrir /dev/.
   ?tema=oscuro  pone las variables del tema oscuro de HA.
-  callService no llama a nada: lo escribe en la consola y simula el cambio de estado (pausar, reanudar, parar, luz).
+  callService no llama a nada: lo apunta en «Servicios llamados» (abajo), en la consola y en window.__calls, y simula
+  el cambio de estado (pausar, reanudar, parar, luz, ajustes, precios, aprobar/rechazar, pieza retirada).
   ha-card, ha-icon y loadCardHelpers son simulados: los iconos MDI salen como un marcador.
 -->
 <style>
@@ -44,6 +45,8 @@
   /* Dos columnas del dashboard de secciones (2 × 500 px + hueco) */
   .row.wide { grid-template-columns: minmax(0, 1016px); }
   h3 { font-size: .875rem; font-weight: 500; margin: 0 0 6px; }
+  #log { font: 13px/1.5 ui-monospace, monospace; margin: 0; padding-left: 20px; }
+  #log:empty::before { content: "Ninguno todavía."; color: var(--secondary-text-color); font-family: system-ui, sans-serif; }
 </style>
 <script>if (new URLSearchParams(location.search).get("tema") === "oscuro") document.documentElement.classList.add("dark");</script>
 </head>
@@ -56,11 +59,16 @@
   <section><h2>Estado</h2><div class="row" data-card="centauri-estado-card"
     data-scns="printing:Imprimiendo (con la línea de info),paused:En pausa,idle:Lista (en reposo; USB no),noinfo:Imprimiendo con show_info: false,error:Error,offline:Desconectada,nodata:Sin datos (prefix mal)"></div></section>
   <section><h2>CANVAS</h2><div class="row" data-card="centauri-canvas-card"
-    data-scns="printing:4 bandejas (A3 en uso; A4 vacía),canvasoff:CANVAS no conectada,nodata:Sin datos (prefix mal)"></div></section>
-  <section><h2>Impresión a dos columnas</h2><div class="row wide" data-card="centauri-impresion-card" data-idpre="impresion2"
+    data-scns="printing:4 bandejas con precio €/kg (A3 en uso; las mismas de las peticiones),canvasoff:CANVAS no conectada (A4 vacía),nodata:Sin datos (prefix mal)"></div></section>
+  <section><h2>Impresión a dos columnas · peticiones, trabajo aprobado y retirada</h2><div class="row wide" data-card="centauri-impresion-card" data-idpre="impresion2"
+    data-scns="req1:Petición de imprimir (1 bandeja),req4:Petición de imprimir (4 bandejas; coste ≈),reqpreheat:Petición de precalentar (impresora en reposo),reqstop:Petición de parar (imprimiendo con trabajo aprobado),reqresume:Petición de reanudar (en pausa),job:Imprimiendo con trabajo aprobado,jobcut:Trabajo con resumen recortado a 255 (fichero largo),cooling:Acabada y enfriando (cama 41 °C; límite 30 °C),ready:Lista para retirar (28 °C),rmstopped:Parada y lista para retirar (revisar la placa),rmerror:Acabó con error y enfriando,rmunknown:Lista para retirar con resultado desconocido,plate:Petición de imprimir con la placa ocupada,noapprover:Petición vista por quien no decide (approvers)"></div></section>
+  <section><h2>Impresión a una columna · peticiones, trabajo aprobado y retirada</h2><div class="row" data-card="centauri-impresion-card"
+    data-scns="req1:Petición de imprimir (1 bandeja),req4:Petición de imprimir (4 bandejas; coste ≈),reqpreheat:Petición de precalentar,reqstop:Petición de parar (imprimiendo),reqresume:Petición de reanudar (en pausa),job:Imprimiendo con trabajo aprobado,jobcut:Resumen recortado a 255,cooling:Acabada y enfriando,ready:Lista para retirar,rmstopped:Parada y lista para retirar,rmerror:Acabó con error y enfriando,rmunknown:Resultado desconocido,plate:Petición con la placa ocupada,noapprover:Petición vista por quien no decide,notowner:HA responde not_owner al decidir,sinpeticion:Sin petición y en reposo (se oculta: aquí no debe verse nada)"></div></section>
+  <section><h2>Impresión a dos columnas · relleno</h2><div class="row wide" data-card="centauri-impresion-card" data-idpre="impresion2"
     data-scns="printing:Relleno al 42 % (capa 130 de 310),prep:Preparándose (capa 0: miniatura completa),p30:Relleno al 30 %,p70:Relleno al 70 %,p100:Relleno al 100 %,nocover:Sin miniatura (42 %)"></div></section>
   <section><h2>Impresión a una columna</h2><div class="row" data-card="centauri-impresion-card"
     data-scns="printing:Imprimiendo (42 %),prep:Preparándose (capa 0),p30:Relleno al 30 %,p70:Relleno al 70 %,p100:Relleno al 100 %,nocover:Sin miniatura,paused:En pausa,error:Error,fallo:La orden falla (callService rechaza),manana:Acaba mañana,dias:Acaba dentro de 3 días,idle:En reposo (la tarjeta se oculta: aquí no debe verse nada),idleshow:En reposo con show_idle: true,offline:Desconectada,nodata:Sin datos (prefix mal)"></div></section>
+  <section><h2>Servicios llamados</h2><ol id="log" aria-live="polite"></ol></section>
 </main>
 
 <script>
@@ -142,15 +150,55 @@ const now = Date.now();
 const trays = () => ({
   [`binary_sensor.${P}_canvas_connected`]: S("on"),
   [`sensor.${P}_active_tray_id`]: S("02"),
-  [`sensor.${P}_a1_color`]: S("#F5F5F0"), [`sensor.${P}_a1_name`]: S("PLA Basic Blanco"),
+  [`sensor.${P}_a1_color`]: S("#000000"), [`sensor.${P}_a1_name`]: S("PLA"),
   [`sensor.${P}_a1_attributes`]: S("PLA", { brand: "ELEGOO", nozzle_temp_range: "190-230", bed_temp_range: "50-60", diameter: 1.75, enabled: true }),
   [`sensor.${P}_a2_color`]: S("#1A1A1A"), [`sensor.${P}_a2_name`]: S("PETG Negro"),
   [`sensor.${P}_a2_attributes`]: S("PETG", { brand: "ELEGOO", nozzle_temp_range: "230-260", bed_temp_range: "70-80", diameter: 1.75, enabled: true }),
   [`sensor.${P}_a3_color`]: S("#D32F2F"), [`sensor.${P}_a3_name`]: S("PLA Rojo"),
   [`sensor.${P}_a3_attributes`]: S("PLA", { brand: "Genérica", nozzle_temp_range: "190-220", bed_temp_range: "55-60", diameter: 1.75, enabled: true }),
-  [`sensor.${P}_a4_color`]: S("unknown"), [`sensor.${P}_a4_name`]: S("unknown"), [`sensor.${P}_a4_attributes`]: S("unknown"),
+  [`sensor.${P}_a4_color`]: S("#1E5AA8"), [`sensor.${P}_a4_name`]: S("PLA Matte Azul"),
+  [`sensor.${P}_a4_attributes`]: S("PLA", { brand: "Genérica", nozzle_temp_range: "190-220", bed_temp_range: "55-60", diameter: 1.75, enabled: true }),
 });
-const common = () => ({ ...trays(),
+/* Helpers de HA para peticiones, trabajo aprobado, retirada y precios (prefijo printer3d) */
+const H = "printer3d";
+const helpers = () => ({
+  [`script.${H}_approval`]: S("off"), [`script.${H}_decide`]: S("off"), [`script.${H}_part_removed`]: S("off"),
+  [`input_text.${H}_pending`]: S(""), [`input_text.${H}_pending_file`]: S(""), [`input_text.${H}_pending_trays`]: S(""), [`input_text.${H}_pending_summary`]: S(""),
+  [`input_boolean.${H}_job_leveling`]: S("on"), [`input_boolean.${H}_job_light`]: S("on"),
+  [`input_select.${H}_job_speed`]: S("Balanced", { options: ["Silent", "Balanced", "Sport", "Ludicrous"] }),
+  [`input_text.${H}_job_trays`]: S(""), [`input_text.${H}_job_summary`]: S(""),
+  [`input_select.${H}_job_phase`]: S("idle", { options: ["idle", "printing", "cooling", "ready_to_remove"] }),
+  [`input_number.${H}_job_removal_bed`]: S("30", { min: 20, max: 60, step: 1, unit_of_measurement: "°C" }),
+  [`input_text.${H}_job_result`]: S(""),
+  [`input_number.${H}_a1_price_kg`]: S("19.5", { min: 0, max: 200, step: 0.5, unit_of_measurement: "€/kg" }),
+  [`input_number.${H}_a2_price_kg`]: S("22", { min: 0, max: 200, step: 0.5, unit_of_measurement: "€/kg" }),
+  [`input_number.${H}_a3_price_kg`]: S("25", { min: 0, max: 200, step: 0.5, unit_of_measurement: "€/kg" }),
+  [`input_number.${H}_a4_price_kg`]: S("0", { min: 0, max: 200, step: 0.5, unit_of_measurement: "€/kg" }),
+});
+/* Datos de partida de la petición de ejemplo (1 bandeja) y la de 4 bandejas */
+const REQ1 = { id: "c65f4f1ffa53", agent: "aule", file: "aule_all_in_one_pla.gcode", trays: "T0 → A1: PLA PLA #000000",
+               summary: "114 min · 44.5 g · T0 PLA #000000 · 1.11 € · Retirar con cama < 30 °C (por defecto)" };
+const REQ4 = { id: "7d21b09e4c3a", agent: "aule", file: "aule_organizador_4_colores.gcode",
+               trays: "T0 → A1: PLA PLA #000000 | T1 → A2: PETG PETG Negro #1A1A1A | T2 → A3: PLA PLA Rojo #D32F2F | T3 → A4: PLA PLA Matte Azul #1E5AA8",
+               summary: "312 min · 128.6 g · T0 PLA #000000 · T1 PETG #1A1A1A · T2 PLA #D32F2F · T3 PLA #1E5AA8 · ≈ 3.18 € · Retirar con cama < 35 °C" };
+/* Fichero de nombre largo: el resumen del trabajo pasa de 255 caracteres y HA lo recorta */
+const REQLONG = { id: "a0b1c2d3e4f5", agent: "aule", file: "aule_soporte_modular_para_auriculares_con_bandeja_portacables_y_gancho_reforzado_version_final_revisada_v7_0.2mm_PLA_PETG_multicolor_4h.gcode",
+                  trays: REQ4.trays, summary: REQ4.summary };
+/* Frases reales de HA en las demás acciones */
+const PHRASE = { preheat: "PLA: cama 60 °C, boquilla 170 °C, se apaga a los 15 min", stop: "Cancela la impresión en curso; no se puede reanudar",
+                 resume: "Reanuda la impresión en pausa" };
+const pend = (action, r = REQ1, summary) => ({
+  [`script.${H}_approval`]: S("on"), [`input_text.${H}_pending`]: S(`${r.id}|${r.agent}|${action}`),
+  [`input_text.${H}_pending_file`]: S(action === "request_preheat" ? "" : r.file),
+  [`input_text.${H}_pending_trays`]: S(action === "request_print" ? r.trays : ""),
+  [`input_text.${H}_pending_summary`]: S(summary ?? r.summary),
+});
+const jobOf = (r = REQ1, lev = "sí", speed = "Balanced", light = "sí") => ({
+  [`input_text.${H}_job_trays`]: S(r.trays),
+  // Formato de HA: <fichero> · <summary_text> · Nivelado · Velocidad · Luz, recortado a 255 caracteres
+  [`input_text.${H}_job_summary`]: S(`${r.file} · ${r.summary} · Nivelado: ${lev} · Velocidad: ${speed} · Luz: ${light}`.slice(0, 255)),
+});
+const common = () => ({ ...trays(), ...helpers(),
   [`sensor.${P}_ip_address`]: S("192.0.2.45"),           // dirección de documentación (RFC 5737), no es de ninguna casa
   [`binary_sensor.${P}_usb_disk_status`]: S("on"),
   [`binary_sensor.${P}_sdcp_status`]: S("on"),
@@ -197,6 +245,29 @@ const minsTo = (d, h, m) => Math.round((at(d, h, m) - Date.now()) / 60000);
 const layerScn = (layer, pct, status = "printing") => () => ({ ...printing(),
   [`sensor.${P}_estado_de_impresion`]: S(status), [`sensor.${P}_current_layer`]: S(String(layer)),
   [`sensor.${P}_percent_complete`]: S(String(pct), { unit_of_measurement: "%" }) });
+/* Imprimiendo el trabajo aprobado (el de la petición de ejemplo) */
+const jobPrinting = () => ({ ...printing(), ...jobOf(REQ1),
+  [`input_select.${H}_job_phase`]: S("printing", { options: ["idle", "printing", "cooling", "ready_to_remove"] }),
+  [`sensor.${P}_file_name`]: S(REQ1.file), [`sensor.${P}_current_layer`]: S("96"), [`sensor.${P}_total_layers`]: S("220"),
+  [`sensor.${P}_percent_complete`]: S("44", { unit_of_measurement: "%" }),
+  [`sensor.${P}_remaining_print_time`]: S("64", { unit_of_measurement: "min", device_class: "duration" }),
+  [`sensor.${P}_end_time`]: S(new Date(now + 64 * 60000).toISOString(), { device_class: "timestamp" }),
+  [`sensor.${P}_current_print_time`]: S("50", { unit_of_measurement: "min", device_class: "duration" }),
+  [`sensor.${P}_total_filament_used`]: S("44.54") });   // sin unidad, como llega de la integración
+/* Acabada: fase de retirada, resultado y temperatura de la cama */
+const finished = (phase, result, bed, layer = 220) => ({ ...jobPrinting(),
+  [`sensor.${P}_estado_de_impresion`]: S(result === "complete" ? "complete" : result === "stopped" ? "stopped" : "error"),
+  [`sensor.${P}_estado_actual`]: S("idle"),
+  [`sensor.${P}_razon_del_estado_de_error`]: S(result === "error" ? "temp_error" : "ok"),
+  [`input_select.${H}_job_phase`]: S(phase, { options: ["idle", "printing", "cooling", "ready_to_remove"] }),
+  [`input_text.${H}_job_result`]: S(result),
+  [`sensor.${P}_current_layer`]: S(String(layer)), [`sensor.${P}_percent_complete`]: S(String(Math.round(layer / 220 * 100)), { unit_of_measurement: "%" }),
+  [`sensor.${P}_current_print_time`]: S("112", { unit_of_measurement: "min", device_class: "duration" }),
+  [`sensor.${P}_remaining_print_time`]: S("0", { unit_of_measurement: "min", device_class: "duration" }),
+  [`sensor.${P}_end_time`]: S(new Date(now - 18 * 60000).toISOString(), { device_class: "timestamp" }),
+  [`sensor.${P}_bed_temperature`]: S(String(bed), { unit_of_measurement: "°C" }), [`number.${P}_target_bed_temp`]: S("0"),
+  [`sensor.${P}_nozzle_temperature`]: S("46.0", { unit_of_measurement: "°C" }), [`number.${P}_target_nozzle_temp`]: S("0"),
+  [`button.${P}_pause_print`]: S("unavailable"), [`button.${P}_resume_print`]: S("unavailable"), [`button.${P}_stop_print`]: S("unavailable") });
 const SCN = {
   printing: layerScn(130, 42),
   prep: () => ({ ...layerScn(0, 0, "preheating")(), [`sensor.${P}_current_print_time`]: S("2", { unit_of_measurement: "min" }) }),
@@ -214,7 +285,27 @@ const SCN = {
                  [`sensor.${P}_end_time`]: S(at(3, 11, 40).toISOString(), { device_class: "timestamp" }) }),
   fallo: printing,
   idleshow: () => ({ ...printing(), ...idleOver() }),
-  canvasoff: () => ({ ...printing(), [`binary_sensor.${P}_canvas_connected`]: S("off") }),
+  canvasoff: () => ({ ...printing(), [`binary_sensor.${P}_canvas_connected`]: S("off"),
+    [`sensor.${P}_a4_color`]: S("unknown"), [`sensor.${P}_a4_name`]: S("unknown"), [`sensor.${P}_a4_attributes`]: S("unknown") }),
+  // Peticiones pendientes
+  req1: () => ({ ...printing(), ...idleOver(), ...pend("request_print") }),
+  req4: () => ({ ...printing(), ...idleOver(), ...pend("request_print", REQ4) }),
+  noapprover: () => ({ ...printing(), ...idleOver(), ...pend("request_print") }),
+  reqpreheat: () => ({ ...printing(), ...idleOver(), ...pend("request_preheat", REQ1, PHRASE.preheat) }),
+  reqstop: () => ({ ...jobPrinting(), ...pend("request_stop", REQ1, PHRASE.stop) }),
+  reqresume: () => ({ ...jobPrinting(), [`sensor.${P}_estado_de_impresion`]: S("paused"), ...pend("request_resume", REQ1, PHRASE.resume) }),
+  jobcut: () => ({ ...jobPrinting(), ...jobOf(REQLONG, "no", "Sport", "no"), [`sensor.${P}_file_name`]: S(REQLONG.file) }),
+  // Trabajo aprobado mientras imprime
+  job: () => jobPrinting(),
+  // Retirada de la pieza
+  cooling: () => finished("cooling", "complete", 41.2),
+  ready: () => finished("ready_to_remove", "complete", 28.3),
+  rmstopped: () => finished("ready_to_remove", "stopped", 27.6, 150),
+  rmerror: () => finished("cooling", "error", 52.4, 180),
+  rmunknown: () => ({ ...finished("ready_to_remove", "complete", 26.9), [`input_text.${H}_job_result`]: S("unknown") }),
+  plate: () => ({ ...finished("cooling", "complete", 41.2), ...pend("request_print", REQ4) }),
+  notowner: () => ({ ...printing(), ...idleOver(), ...pend("request_print") }),
+  sinpeticion: () => ({ ...printing(), ...idleOver() }),
   nodata: () => ({}),
 };
 
@@ -224,6 +315,7 @@ const TR = { printing: "Imprimiendo", idle: "Inactivo", preheating: "Precalentan
 function makeHass(states, el) {
   const hass = {
     states, locale: { language: "es" }, language: "es",
+    user: { id: "usr_ejemplo", name: "Usuario de ejemplo", is_admin: true },
     // Registro de entidades y dispositivos (de aquí sale el firmware)
     entities: { [`sensor.${P}_estado_de_impresion`]: { entity_id: `sensor.${P}_estado_de_impresion`, device_id: "dev_ejemplo" } },
     devices: { dev_ejemplo: { name: "Centauri Carbon 2", sw_version: "02.02.00.03" } },
@@ -234,24 +326,56 @@ function makeHass(states, el) {
       return u ? `${v} ${u}` : v;
     },
     callService(domain, service, data) {
-      console.log("[hass simulado] callService", domain, service, JSON.stringify(data));
-      if (el.dataset.fail) return Promise.reject(new Error("La impresora no responde"));
-      // Simula la respuesta de la impresora un poco después
+      logCall(el, domain, service, data);
+      if (el.dataset.fail) return Promise.reject(new Error(el.dataset.fail === "1" ? "La impresora no responde" : el.dataset.fail));
+      // Simula la respuesta de HA o de la impresora un poco después
       const next = { ...hass.states };
       const id = data.entity_id, st = `sensor.${P}_estado_de_impresion`;
-      if (domain === "light") next[id] = S(next[id].state === "on" ? "off" : "on");
+      const keep = (k, v) => S(v, (next[k] || {}).attributes || {});
+      if (domain === "input_boolean") next[id] = keep(id, service === "turn_on" ? "on" : "off");
+      else if (domain === "input_select") next[id] = keep(id, data.option);
+      else if (domain === "input_number") next[id] = keep(id, String(data.value));
+      else if (domain === "script" && service === `${H}_decide`) {
+        const [rid, , action] = next[`input_text.${H}_pending`].state.split("|");
+        if (rid === data.rid) {
+          if (data.decision === "approve" && action === "request_print") {
+            const r = [REQ1, REQ4].find((x) => x.id === rid) || REQ1;
+            Object.assign(next, jobOf(r, next[`input_boolean.${H}_job_leveling`].state === "on" ? "sí" : "no", next[`input_select.${H}_job_speed`].state,
+              next[`input_boolean.${H}_job_light`].state === "on" ? "sí" : "no"),
+              { [st]: S("preheating"), [`sensor.${P}_file_name`]: S(r.file), [`sensor.${P}_current_layer`]: S("0"), [`sensor.${P}_percent_complete`]: S("0", { unit_of_measurement: "%" }),
+                [`button.${P}_pause_print`]: S("unknown"), [`button.${P}_stop_print`]: S("unknown") });
+          }
+          Object.assign(next, { [`script.${H}_approval`]: S("off"), [`input_text.${H}_pending`]: S(""), [`input_text.${H}_pending_file`]: S(""),
+            [`input_text.${H}_pending_trays`]: S(""), [`input_text.${H}_pending_summary`]: S("") });
+        }
+      }
+      else if (domain === "script" && service === `${H}_part_removed`) {
+        Object.assign(next, idleOver(), { [`input_select.${H}_job_phase`]: keep(`input_select.${H}_job_phase`, "idle"), [`input_text.${H}_job_result`]: S("") });
+      }
+      else if (domain === "light") next[id] = S(next[id].state === "on" ? "off" : "on");
       else if (id.endsWith("_pause_print")) next[st] = S("paused");
       else if (id.endsWith("_resume_print")) next[st] = S("printing");
       else if (id.endsWith("_stop_print")) Object.assign(next, idleOver(), { [st]: S("stopped") });
-      setTimeout(() => { el.hass = makeHass(next, el); }, domain === "light" ? 200 : 1500);
+      setTimeout(() => { el.hass = makeHass(next, el); }, domain === "button" ? 1500 : domain === "script" ? 800 : 200);
       return Promise.resolve();
     },
   };
   return hass;
 }
 
+/* Registro de servicios llamados: en la página, en la consola y en window.__calls */
+window.__calls = [];
+function logCall(el, domain, service, data) {
+  const where = el.parentElement ? el.parentElement.id : "?";
+  window.__calls.push({ where, domain, service, data });
+  console.log("[hass simulado] callService", where, domain, service, JSON.stringify(data));
+  const li = document.createElement("li");
+  li.textContent = `${where}: ${domain}.${service} ${JSON.stringify(data)}`;
+  document.getElementById("log").appendChild(li);
+}
 </script>
-<script src="../centauri-card.js"></script>
+<!-- Con un parámetro que cambia en cada carga, para no probar una copia del .js en caché -->
+<script>document.write(`<script src="../centauri-card.js?v=${Date.now()}"><\/script>`);</script>
 <script>
 document.querySelectorAll("[data-card]").forEach((row) => {
   for (const pair of row.dataset.scns.split(",")) {
@@ -263,8 +387,10 @@ document.querySelectorAll("[data-card]").forEach((row) => {
     box.appendChild(el);
     row.appendChild(box);
     if (scn === "fallo") el.dataset.fail = "1";
+    if (scn === "notowner") el.dataset.fail = "not_owner";
     el.setConfig({ prefix: scn === "nodata" ? "otra_impresora" : P, ...(scn === "idleshow" ? { show_idle: true } : {}),
-                   ...(scn === "noinfo" ? { show_info: false } : {}) });
+                   ...(scn === "noinfo" ? { show_info: false } : {}),
+                   ...(scn === "noapprover" ? { approvers: ["usr_otra_persona"] } : {}) });
     el.hass = makeHass(SCN[scn](), el);
   }
 });
