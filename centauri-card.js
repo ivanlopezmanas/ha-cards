@@ -199,7 +199,8 @@ class CentauriBase extends HTMLElement {
      no cuenta: se usa el último estado activo visto (o «printing» si todavía no se ha visto ninguno). */
   status() {
     const s = this.raw("status");
-    const busy = this.raw("machine") === "printing" || this.raw("jobPhase") === "printing";
+    // estado_actual: printing y recovery (recuperación de una impresión) cuentan; calibraciones sueltas, no
+    const busy = ["printing", "recovery"].includes(this.raw("machine")) || this.raw("jobPhase") === "printing";
     if (ACTIVE.includes(s)) { this._lastActive = s; return s; }
     if (busy && (s === "idle" || NO_VALUE.includes(s))) return this._lastActive || "printing";
     if (!busy) this._lastActive = null;

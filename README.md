@@ -113,7 +113,7 @@ no se guarda: el campo queda marcado con el motivo. Sin el helper, el campo no s
   `sensor.<prefix>_estado_de_impresion` vuelve a `idle` cada pocos segundos mientras
   `sensor.<prefix>_estado_actual` sigue en `printing`. Las tarjetas no hacen caso de
   ese `idle` (ni de un estado sin valor) mientras `estado_actual` esté en `printing`
-  o `input_select.printer3d_job_phase` en `printing`. En ese caso enseñan el último
+  o `recovery`, o `input_select.printer3d_job_phase` en `printing`. En ese caso enseñan el último
   estado activo visto: Precalentando, Nivelando… La de impresión no se oculta y la
   de Estado no pasa a «Lista».
 - **Miniatura en `unknown`.** La integración solo rellena la miniatura cuando
