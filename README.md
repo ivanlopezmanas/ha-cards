@@ -69,8 +69,8 @@ Cuando un agente pide algo que necesita OK, HA arranca `script.printer3d_approva
   bandejas con su color, tiempo, filamento y coste según el agente, y los
   **ajustes** que HA aplicará al aprobar: nivelar la cama
   (`input_boolean.printer3d_job_leveling`), velocidad
-  (`input_select.printer3d_job_speed`: Silencioso, Equilibrado, Deportivo,
-  Ludicrous) y luz (`input_boolean.printer3d_job_light`). Las bandejas no se
+  (`input_select.printer3d_job_speed`: Silenciosa, Normal, Rápida y Máxima
+  para Silent, Balanced, Sport y Ludicrous) y luz (`input_boolean.printer3d_job_light`). Las bandejas no se
   cambian desde la tarjeta.
 - **Vista previa (opcional):** `image.printer3d_pending_thumbnail` (clave
   `pendingThumb`), un PNG que aporta el agente; HA solo comprueba que es PNG. Si

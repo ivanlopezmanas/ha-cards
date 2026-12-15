@@ -81,7 +81,7 @@ const ACTIVE = ["printing", "printing_recovery", "pausing", "paused", "resuming"
 const PAUSED = ["paused", "pausing", "filament_unload_paused"];
 /* Fases del trabajo tras imprimir (input_select del trabajo): la tarjeta sigue visible hasta retirar la pieza */
 const REMOVAL = ["cooling", "ready_to_remove"];
-const SPEED = { Silent: "Silencioso", Balanced: "Equilibrado", Sport: "Deportivo", Ludicrous: "Ludicrous" };
+const SPEED = { Silent: "Silenciosa", Balanced: "Normal", Sport: "Rápida", Ludicrous: "Máxima" };
 
 /* Texto sobre un fondo tintado: el color del estado mezclado con el del texto, para que se lea en claro y en oscuro */
 const BASE_CSS = `
