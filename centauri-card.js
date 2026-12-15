@@ -378,7 +378,7 @@ class CentauriEstadoCard extends CentauriBase {
     const pct = this.num("progress");
     this.$.kpis.innerHTML = this.kpis([
       ["mdi:percent", "Progreso", pct !== null ? `${Math.round(pct)}<small> %</small>` : "—"],
-      ["mdi:timer-sand", "Queda", this.esc(this.dur("remaining"))],
+      ["mdi:progress-clock", "Queda", this.esc(this.dur("remaining"))],
       ["mdi:layers-triple", "Capa", this.has("layers") ? `${this.esc(this.raw("layer"))}<small> / ${this.esc(this.raw("layers"))}</small>` : "—"],
       ...temps,
     ]);
@@ -1105,7 +1105,7 @@ class CentauriImpresionCard extends CentauriBase {
       ["mdi:weight-gram", "Filamento", this.esc(this._grams())],
     ] : [
       ["mdi:timer-outline", "Llevamos", this.esc(this.dur("elapsed"))],
-      ["mdi:timer-sand", "Queda", this.esc(this.dur("remaining"))],
+      ["mdi:progress-clock", "Queda", this.esc(this.dur("remaining"))],
       ["mdi:flag-checkered", "Termina", this.esc(this._end())],
       ["mdi:weight-gram", "Filamento", this.esc(this._grams())],
     ]);
