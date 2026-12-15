@@ -18,7 +18,7 @@
  * rechaza peticiones ya validadas por HA.
  */
 
-const CENTAURI_VERSION = "0.3.1";
+const CENTAURI_VERSION = "0.3.2";
 
 const ENT = {
   status: "sensor.{p}_estado_de_impresion",
@@ -911,7 +911,8 @@ class CentauriImpresionCard extends CentauriBase {
     $.whot.textContent = `${agent} pide ${A.verb}`;
     $.rfile.innerHTML = this.fileHtml(req.file);
     // Vista previa que aporta el agente (opcional): solo en imprimir, si la entidad existe y la imagen carga
-    const pv = !compact && isPrint ? this._probe("pendingThumb", req.rid) : null;
+    // Solo con la petición de imprimir a la vista; una imagen de menos de 16 px (el 1×1 de «vacía») no cuenta
+    const pv = !compact && isPrint ? this._probe("pendingThumb", req.rid, { min: 16, bust: true }) : null;
     $.rthumb.classList.toggle("nopic", !pv);
     $.rpv.style.backgroundImage = pv ? `url("${pv}")` : "none";
     $.rthumb.setAttribute("aria-label", pv ? "Vista previa de la pieza, según el agente" : "Sin vista previa de la pieza");
@@ -1247,22 +1248,26 @@ class CentauriImpresionCard extends CentauriBase {
     if (cover && !NO_VALUE.includes(cover.state) && cover.attributes && cover.attributes.entity_picture) return cover.attributes.entity_picture;
     return this._probe("cover", this.raw("layer"));
   }
-  /* Precarga de la imagen de una entidad image.*: devuelve su URL si ya ha cargado y null mientras carga o si
-     ha fallado. Tras un fallo se vuelve a intentar como pronto a los 30 s o al cambiar `retry` (la capa) o la
-     URL, siempre al repintar (sin temporizadores). Sin la entidad o sin entity_picture no pide nada. */
-  _probe(key, retry) {
+  /* Precarga de la imagen de una entidad image.*: devuelve su URL si ya ha cargado y null mientras carga, si
+     ha fallado o si es más pequeña que `min` px (HA «vacía» la vista previa con un PNG transparente de 1×1).
+     Tras un fallo se vuelve a intentar como pronto a los 30 s o al cambiar `retry` (la capa o la petición) o la
+     URL, siempre al repintar (sin temporizadores). Sin la entidad o sin entity_picture no pide nada.
+     Con `bust`, la URL lleva además el estado de la entidad (su última actualización) y `retry`, para que una
+     imagen nueva con la misma URL no salga de la caché del navegador. */
+  _probe(key, retry, { min = 0, bust = false } = {}) {
     const e = this.st(key);
-    const url = e && e.attributes && e.attributes.entity_picture;
+    let url = e && e.attributes && e.attributes.entity_picture;
     if (!url || e.state === "unavailable") return null;
+    if (bust && !url.startsWith("data:")) url += `${url.includes("?") ? "&" : "?"}v=${encodeURIComponent(`${e.state}|${retry}`)}`;
     this._probes = this._probes || new Map();
     let p = this._probes.get(url);
-    if (p && p.ok) return url;
+    if (p && p.ok) return p.small ? null : url;
     if (p && (p.ok === null || (Date.now() - p.at < 30000 && p.retry === retry))) return null;   // cargando, o falló hace poco
     if (this._probes.size > 8) this._probes.clear();   // la URL cambia con el token de HA
     p = { ok: null, at: Date.now(), retry };
     this._probes.set(url, p);
     const img = new Image();
-    img.onload = () => { p.ok = true; if (this._hass) this._render(); };
+    img.onload = () => { p.ok = true; p.small = img.naturalWidth < min || img.naturalHeight < min; if (this._hass) this._render(); };
     img.onerror = () => { p.ok = false; p.at = Date.now(); };
     img.src = url;
     return null;
