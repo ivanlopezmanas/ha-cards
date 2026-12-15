@@ -61,9 +61,9 @@
   <section><h2>CANVAS</h2><div class="row" data-card="centauri-canvas-card"
     data-scns="printing:4 bandejas con precio €/kg (A3 en uso; A4 vacía),canvasoff:CANVAS no conectada,nodata:Sin datos (prefix mal)"></div></section>
   <section><h2>Impresión a dos columnas · peticiones, trabajo aprobado y retirada</h2><div class="row wide" data-card="centauri-impresion-card" data-idpre="impresion2"
-    data-scns="req1:Petición de imprimir (1 bandeja),req4:Petición de imprimir (4 bandejas; coste ≈),reqpreheat:Petición de precalentar (impresora en reposo),reqstop:Petición de parar (imprimiendo con trabajo aprobado),job:Imprimiendo con trabajo aprobado,cooling:Acabada y enfriando (cama 41 °C; límite 30 °C),ready:Lista para retirar (28 °C),rmstopped:Parada y lista para retirar (revisar la placa),rmerror:Acabó con error y enfriando,plate:Petición de imprimir con la placa ocupada,noapprover:Petición vista por quien no decide (approvers)"></div></section>
+    data-scns="req1:Petición de imprimir (1 bandeja),req4:Petición de imprimir (4 bandejas; coste ≈),reqpreheat:Petición de precalentar (impresora en reposo),reqstop:Petición de parar (imprimiendo con trabajo aprobado),reqresume:Petición de reanudar (en pausa),job:Imprimiendo con trabajo aprobado,jobcut:Trabajo con resumen recortado a 255 (fichero largo),cooling:Acabada y enfriando (cama 41 °C; límite 30 °C),ready:Lista para retirar (28 °C),rmstopped:Parada y lista para retirar (revisar la placa),rmerror:Acabó con error y enfriando,rmunknown:Lista para retirar con resultado desconocido,plate:Petición de imprimir con la placa ocupada,noapprover:Petición vista por quien no decide (approvers)"></div></section>
   <section><h2>Impresión a una columna · peticiones, trabajo aprobado y retirada</h2><div class="row" data-card="centauri-impresion-card"
-    data-scns="req1:Petición de imprimir (1 bandeja),req4:Petición de imprimir (4 bandejas; coste ≈),reqpreheat:Petición de precalentar,reqstop:Petición de parar (imprimiendo),job:Imprimiendo con trabajo aprobado,cooling:Acabada y enfriando,ready:Lista para retirar,rmstopped:Parada y lista para retirar,rmerror:Acabó con error y enfriando,plate:Petición con la placa ocupada,noapprover:Petición vista por quien no decide,sinpeticion:Sin petición y en reposo (se oculta: aquí no debe verse nada)"></div></section>
+    data-scns="req1:Petición de imprimir (1 bandeja),req4:Petición de imprimir (4 bandejas; coste ≈),reqpreheat:Petición de precalentar,reqstop:Petición de parar (imprimiendo),reqresume:Petición de reanudar (en pausa),job:Imprimiendo con trabajo aprobado,jobcut:Resumen recortado a 255,cooling:Acabada y enfriando,ready:Lista para retirar,rmstopped:Parada y lista para retirar,rmerror:Acabó con error y enfriando,rmunknown:Resultado desconocido,plate:Petición con la placa ocupada,noapprover:Petición vista por quien no decide,sinpeticion:Sin petición y en reposo (se oculta: aquí no debe verse nada)"></div></section>
   <section><h2>Impresión a dos columnas · relleno</h2><div class="row wide" data-card="centauri-impresion-card" data-idpre="impresion2"
     data-scns="printing:Relleno al 42 % (capa 130 de 310),prep:Preparándose (capa 0: miniatura completa),p30:Relleno al 30 %,p70:Relleno al 70 %,p100:Relleno al 100 %,nocover:Sin miniatura (42 %)"></div></section>
   <section><h2>Impresión a una columna</h2><div class="row" data-card="centauri-impresion-card"
@@ -176,10 +176,16 @@ const helpers = () => ({
 });
 /* Datos de partida de la petición de ejemplo (1 bandeja) y la de 4 bandejas */
 const REQ1 = { id: "c65f4f1ffa53", agent: "aule", file: "aule_all_in_one_pla.gcode", trays: "T0 → A1: PLA PLA #000000",
-               summary: "114 min · 44.5 g · T0 PLA #000000 · 1.11 €" };
+               summary: "114 min · 44.5 g · T0 PLA #000000 · 1.11 € · Retirar con cama < 30 °C (por defecto)" };
 const REQ4 = { id: "7d21b09e4c3a", agent: "aule", file: "aule_organizador_4_colores.gcode",
                trays: "T0 → A1: PLA PLA Basic Blanco #F5F5F0 | T1 → A2: PETG PETG Negro #1A1A1A | T2 → A3: PLA PLA Rojo #D32F2F | T3 → A4: PLA PLA Matte Azul #1E5AA8",
-               summary: "312 min · 128.6 g · T0 PLA #F5F5F0 · T1 PETG #1A1A1A · T2 PLA #D32F2F · T3 PLA #1E5AA8 · ≈ 3.18 €" };
+               summary: "312 min · 128.6 g · T0 PLA #F5F5F0 · T1 PETG #1A1A1A · T2 PLA #D32F2F · T3 PLA #1E5AA8 · ≈ 3.18 € · Retirar con cama < 35 °C" };
+/* Fichero de nombre largo: el resumen del trabajo pasa de 255 caracteres y HA lo recorta */
+const REQLONG = { id: "a0b1c2d3e4f5", agent: "aule", file: "aule_soporte_modular_para_auriculares_con_bandeja_portacables_y_gancho_reforzado_version_final_revisada_v7_0.2mm_PLA_PETG_multicolor_4h.gcode",
+                  trays: REQ4.trays, summary: REQ4.summary };
+/* Frases reales de HA en las demás acciones */
+const PHRASE = { preheat: "PLA: cama 60 °C, boquilla 170 °C, se apaga a los 15 min", stop: "Cancela la impresión en curso; no se puede reanudar",
+                 resume: "Reanuda la impresión en pausa" };
 const pend = (action, r = REQ1, summary) => ({
   [`script.${H}_approval`]: S("on"), [`input_text.${H}_pending`]: S(`${r.id}|${r.agent}|${action}`),
   [`input_text.${H}_pending_file`]: S(action === "request_preheat" ? "" : r.file),
@@ -188,7 +194,8 @@ const pend = (action, r = REQ1, summary) => ({
 });
 const jobOf = (r = REQ1, lev = "sí", speed = "Balanced", light = "sí") => ({
   [`input_text.${H}_job_trays`]: S(r.trays),
-  [`input_text.${H}_job_summary`]: S(`${r.file} · ${r.summary.split(" · ").filter((t) => !/^T\d/.test(t)).join(" · ")} · Nivelado: ${lev} · Velocidad: ${speed} · Luz: ${light}`),
+  // Formato de HA: <fichero> · <summary_text> · Nivelado · Velocidad · Luz, recortado a 255 caracteres
+  [`input_text.${H}_job_summary`]: S(`${r.file} · ${r.summary} · Nivelado: ${lev} · Velocidad: ${speed} · Luz: ${light}`.slice(0, 255)),
 });
 const common = () => ({ ...trays(), ...helpers(),
   [`sensor.${P}_ip_address`]: S("192.0.2.45"),           // dirección de documentación (RFC 5737), no es de ninguna casa
@@ -282,8 +289,10 @@ const SCN = {
   req1: () => ({ ...printing(), ...idleOver(), ...pend("request_print") }),
   req4: () => ({ ...printing(), ...idleOver(), ...pend("request_print", REQ4) }),
   noapprover: () => ({ ...printing(), ...idleOver(), ...pend("request_print") }),
-  reqpreheat: () => ({ ...printing(), ...idleOver(), ...pend("request_preheat", REQ1, "Precalentar boquilla a 220 °C y cama a 60 °C para PLA") }),
-  reqstop: () => ({ ...jobPrinting(), ...pend("request_stop", REQ1, "La primera capa no se ha pegado bien en la cámara") }),
+  reqpreheat: () => ({ ...printing(), ...idleOver(), ...pend("request_preheat", REQ1, PHRASE.preheat) }),
+  reqstop: () => ({ ...jobPrinting(), ...pend("request_stop", REQ1, PHRASE.stop) }),
+  reqresume: () => ({ ...jobPrinting(), [`sensor.${P}_estado_de_impresion`]: S("paused"), ...pend("request_resume", REQ1, PHRASE.resume) }),
+  jobcut: () => ({ ...jobPrinting(), ...jobOf(REQLONG, "no", "Sport", "no"), [`sensor.${P}_file_name`]: S(REQLONG.file) }),
   // Trabajo aprobado mientras imprime
   job: () => jobPrinting(),
   // Retirada de la pieza
@@ -291,6 +300,7 @@ const SCN = {
   ready: () => finished("ready_to_remove", "complete", 28.3),
   rmstopped: () => finished("ready_to_remove", "stopped", 27.6, 150),
   rmerror: () => finished("cooling", "error", 52.4, 180),
+  rmunknown: () => ({ ...finished("ready_to_remove", "complete", 26.9), [`input_text.${H}_job_result`]: S("unknown") }),
   plate: () => ({ ...finished("cooling", "complete", 41.2), ...pend("request_print", REQ4) }),
   sinpeticion: () => ({ ...printing(), ...idleOver() }),
   nodata: () => ({}),

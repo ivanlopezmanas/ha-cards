@@ -254,17 +254,24 @@ class CentauriBase extends HTMLElement {
         <span class="tool" title="Herramienta T${this.esc(t.tool)} del fichero">T${this.esc(t.tool)}</span></li>`;
     }).join("");
   }
-  /* Resumen "114 min · 44.5 g · T0 PLA #000000 · ≈ 1.11 € · Nivelado: sí": tiempo, gramos y coste aparte;
-     las bandejas se omiten (van en su lista); "Clave: valor" como par; lo demás, tal cual */
+  /* Resumen de HA: "<fichero> · 114 min · 44.5 g · T0 PLA #000000 · ≈ 1.11 € · Retirar con cama < 30 °C ·
+     Nivelado: sí · Velocidad: Balanced · Luz: no". Cada pieza se reconoce por su forma, no por su posición:
+     tiempo, gramos, coste y límite de retirada aparte; las bandejas se omiten (van en su lista); "Clave: valor"
+     como par; lo demás, tal cual. HA lo recorta a 255 caracteres: entonces la última pieza puede venir cortada
+     y, si no tiene una forma completa conocida, se descarta. */
   parseSummary(str) {
-    const out = { time: null, grams: null, cost: null, file: null, pairs: [], rest: [] };
+    const out = { time: null, grams: null, cost: null, file: null, removal: null, pairs: [], rest: [] };
     const N = "(≈\\s*)?(\\d+(?:[.,]\\d+)?)\\s*";
-    for (const tok of String(str || "").split(" · ").map((t) => t.trim()).filter(Boolean)) {
+    str = String(str || "");
+    const toks = str.split(" · ").map((t) => t.trim()).filter(Boolean);
+    if (str.length >= 255 && toks.length && !/^(Nivelado|Luz):\s*(sí|no)$|^Velocidad:\s*(Silent|Balanced|Sport|Ludicrous)$/i.test(toks[toks.length - 1])) toks.pop();
+    for (const tok of toks) {
       let m;
       if ((m = tok.match(new RegExp(`^${N}min$`, "i")))) out.time = { approx: !!m[1], v: parseFloat(m[2].replace(",", ".")) };
       else if ((m = tok.match(new RegExp(`^${N}g$`, "i")))) out.grams = { approx: !!m[1], v: m[2] };
       else if ((m = tok.match(new RegExp(`^${N}€$`)))) out.cost = { approx: !!m[1], v: m[2] };
       else if (/^T\d+\b/.test(tok)) continue;
+      else if ((m = tok.match(/^Retirar con cama\s*<\s*(\d+(?:[.,]\d+)?)\s*°C\s*(\(por defecto\))?$/i))) out.removal = { v: m[1], def: !!m[2] };
       else if (!out.file && /\.(gcode|bgcode|3mf)$/i.test(tok)) out.file = tok;
       else if ((m = tok.match(/^([^:]{1,24}):\s*(.+)$/))) out.pairs.push([m[1].trim(), m[2].trim()]);
       else out.rest.push(tok);
@@ -567,6 +574,8 @@ class CentauriImpresionCard extends CentauriBase {
       .who { display: flex; align-items: center; gap: 6px; font-size: .9375rem; color: var(--ink-warn); font-weight: 500; margin-bottom: 4px; }
       .who ha-icon { flex: none; }
       .rsum .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .rsum .kpis.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .kpi .v small.def { display: block; margin-top: 1px; }
       @container (max-width: 400px) { .rsum .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } .rsum .kpi { padding: 8px 10px; } .rsum .kpi .v { font-size: 1rem; } }
       .phrase { margin: 0; font-size: .9375rem; overflow-wrap: anywhere; }
       .phrase:empty { display: none; }
@@ -781,7 +790,8 @@ class CentauriImpresionCard extends CentauriBase {
     const r = this.text("jobResult");
     if (r === "stopped") return `<span class="chip warn">Parada</span>`;
     if (r === "error") return `<span class="chip bad">Acabó con error</span>`;
-    return `<span class="chip ok">Terminada</span>`;
+    if (r === "complete") return `<span class="chip ok">Terminada</span>`;
+    return `<span class="chip">Acabó</span>`;   // resultado desconocido: sin calificar
   }
 
   /* ----- Petición pendiente ----- */
@@ -808,7 +818,10 @@ class CentauriImpresionCard extends CentauriBase {
     if (sum.time) k.push(["mdi:timer-outline", "Tiempo", this.approxTxt(sum.time, this.minutes(sum.time.v))]);
     if (sum.grams) k.push(["mdi:weight-gram", "Filamento", this.approxTxt(sum.grams, `${this.loc(sum.grams.v, 1)} g`)]);
     if (sum.cost) k.push(["mdi:currency-eur", "Coste", this.approxTxt(sum.cost, `${this.loc(sum.cost.v, 2, 2)} €`)]);
-    $.rkpis.innerHTML = this.kpis(k.map(([i, l, v]) => [i, l, this.esc(v)]));
+    const kh = k.map(([i, l, v]) => [i, l, this.esc(v)]);
+    if (sum.removal) kh.push(["mdi:hand-back-left-outline", "Retirar con cama", `&lt; ${this.esc(this.loc(sum.removal.v, 1))} °C${sum.removal.def ? '<small class="def">por defecto</small>' : ""}`]);
+    $.rkpis.innerHTML = this.kpis(kh);
+    $.rkpis.classList.toggle("four", kh.length === 4);
     const adjKeys = /^(nivelado|velocidad|luz)$/i;
     const extra = [...sum.pairs.filter(([kk]) => !(isPrint && adjKeys.test(kk))).map(([kk, v]) => `${kk}: ${v}`), ...sum.rest];
     if (!isPrint && sum.file && sum.file !== req.file) extra.unshift(sum.file);
@@ -847,7 +860,7 @@ class CentauriImpresionCard extends CentauriBase {
     $.approve.classList.toggle("danger", !!A.danger);
     $.approve.classList.toggle("armed", armed && !!A.danger);
     $.rconfirm.textContent = armed ? this._armText : "";
-    const sumEmpty = !k.length && !extra.length;
+    const sumEmpty = !kh.length && !extra.length;
     $.req.querySelector(".rsum").hidden = sumEmpty;
     this._areas($.req, "head", [["trays", compact ? null : $.req.querySelector(".rtrays")], ["sum", $.req.querySelector(".rsum")], ["adj", compact ? null : $.radj],
       ["warn", $.rwarn.innerHTML ? $.rwarn : null], ["btns", $.rbtns], ["confirm", $.rconfirm]]);
@@ -1031,6 +1044,7 @@ class CentauriImpresionCard extends CentauriBase {
     if (sum.time) f.push(["Tiempo previsto", this.approxTxt(sum.time, this.minutes(sum.time.v))]);
     if (sum.grams) f.push(["Filamento previsto", this.approxTxt(sum.grams, `${this.loc(sum.grams.v, 1)} g`)]);
     if (sum.cost) f.push(["Coste previsto", this.approxTxt(sum.cost, `${this.loc(sum.cost.v, 2, 2)} €`)]);
+    if (sum.removal) f.push(["Retirar con cama", `< ${this.loc(sum.removal.v, 1)} °C${sum.removal.def ? " (por defecto)" : ""}`]);
     const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
     for (const [k, v] of sum.pairs) f.push([cap(k), /^velocidad$/i.test(k) ? SPEED[v] || v : cap(v)]);
     if (sum.rest.length) f.push(["Además", sum.rest.join(" · ")]);
@@ -1055,7 +1069,8 @@ class CentauriImpresionCard extends CentauriBase {
     }
     const r = this.text("jobResult");
     $.rmw.textContent = r === "stopped" ? "Se paró antes de acabar: revisa y limpia la placa."
-      : r === "error" ? "Acabó con un error: revisa y limpia la placa." : "";
+      : r === "error" ? "Acabó con un error: revisa y limpia la placa."
+      : r === "complete" ? "" : "No consta cómo acabó: revisa y limpia la placa.";
     // «Pieza retirada»: mismas personas que Aprobar
     const can = this.canDecide();
     const armed = this._armed === "removed";
