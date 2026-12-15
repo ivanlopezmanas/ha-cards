@@ -88,14 +88,14 @@ const BASE_CSS = `
           --line: var(--divider-color, rgba(127,127,127,.25)); --soft: color-mix(in srgb, var(--txt) 4%, transparent); --r: 12px;
           --ok: var(--success-color, #43a047); --warn: var(--warning-color, #ffa000); --bad: var(--error-color, #db4437);
           --ink-acc: color-mix(in srgb, var(--acc) 50%, var(--txt)); --mut2: color-mix(in srgb, var(--mut) 80%, var(--txt)); --ink-ok: color-mix(in srgb, var(--ok) 62%, var(--txt));
-          --ink-warn: color-mix(in srgb, var(--warn) 50%, var(--txt)); --ink-bad: color-mix(in srgb, var(--bad) 55%, var(--txt)); }
+          --ink-warn: color-mix(in srgb, var(--warn) 38%, var(--txt)); --ink-bad: color-mix(in srgb, var(--bad) 55%, var(--txt)); }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   ha-card { padding: 16px; display: grid; gap: 14px; color: var(--txt); container-type: inline-size; }
   .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
   .title { font-size: 1.1rem; font-weight: 500; display: flex; align-items: center; gap: 8px; min-width: 0; }
   .title span { overflow-wrap: anywhere; }
-  .chip { flex-shrink: 0; font-size: .8125rem; font-weight: 500; padding: 4px 10px; border-radius: 999px; background: var(--soft); color: var(--mut); white-space: nowrap; }
+  .chip { flex-shrink: 0; font-size: .8125rem; font-weight: 500; padding: 4px 10px; border-radius: 999px; background: var(--soft); color: color-mix(in srgb, var(--mut) 60%, var(--txt)); white-space: nowrap; }
   .chip.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ink-ok); }
   .chip.run { background: color-mix(in srgb, var(--acc) 16%, transparent); color: var(--ink-acc); }
   .chip.warn { background: color-mix(in srgb, var(--warn) 22%, transparent); color: var(--ink-warn); }
@@ -416,7 +416,7 @@ class CentauriCanvasCard extends CentauriBase {
         /* Precio de la bobina: campo pequeño con su unidad, a la derecha de la bandeja */
         .price { display: inline-flex; align-items: center; gap: 4px; font-size: .8125rem; color: var(--mut2); white-space: nowrap; }
         .price input { width: 4.5em; min-height: 36px; padding: 4px 6px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--txt) 55%, transparent);
-                       background: var(--card-background-color, transparent); color: var(--txt); font: inherit; font-size: .9375rem;
+                       background: var(--card-background-color, transparent); color: var(--txt); font: inherit; font-size: 1rem;
                        font-variant-numeric: tabular-nums; text-align: right; }
         .price input:hover { border-color: color-mix(in srgb, var(--txt) 75%, transparent); }
         .price input:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; border-color: var(--acc); }
@@ -631,7 +631,7 @@ class CentauriImpresionCard extends CentauriBase {
                         box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .2s; }
       .opt[aria-checked="true"] .tg { background: color-mix(in srgb, var(--acc) 70%, #000); }
       .opt[aria-checked="true"] .tg::after { transform: translateX(16px); }
-      .opt:disabled .tg { opacity: .5; }
+      .opt:disabled .tg { opacity: .7; }
       .opt .st { font-size: .8125rem; color: var(--mut2); margin-left: auto; }
       .spd { padding: 6px 12px 10px; border-radius: var(--r); background: var(--soft); }
       .spd .lbl { display: block; font-size: .9375rem; margin: 4px 0 8px; }
@@ -643,7 +643,8 @@ class CentauriImpresionCard extends CentauriBase {
       .opt[aria-disabled="true"], .seg button[aria-disabled="true"], .btn[aria-disabled="true"] { cursor: progress; }
       .btn[aria-disabled="true"] { opacity: .7; }
       .seg button[aria-pressed="true"] { border: 2px solid var(--acc); background: color-mix(in srgb, var(--acc) 14%, transparent); color: var(--ink-acc); font-weight: 500; }
-      .seg button:disabled { cursor: default; opacity: .6; }
+      .seg button:disabled { cursor: default; color: var(--mut2); }
+      .seg button[aria-pressed="true"]:disabled { color: var(--ink-acc); }
       @media (prefers-reduced-motion: reduce) { .opt .tg, .opt .tg::after { transition: none; } }
 
       /* Trabajo aprobado (solo lectura) */
@@ -679,7 +680,7 @@ class CentauriImpresionCard extends CentauriBase {
         <div class="rhead"><div class="who" id="rwho"><ha-icon icon="mdi:account-clock-outline"></ha-icon><span class="whot"></span></div><div class="file rfile"></div></div>
         <div class="rtrays"><div class="sec">Bandejas cargadas que usará</div><ul class="trays ro"></ul></div>
         <div class="rsum"><div class="sec">Según el agente</div><div class="kpis"></div><p class="phrase"></p></div>
-        <div class="radj"><div class="sec">Ajustes de la impresión <span class="hint">· se aplican al aprobar</span></div>
+        <div class="radj"><div class="sec">Ajustes de la impresión <span class="hint">· se guardan al momento y la impresora los usa al aprobar</span></div>
           <button class="opt lev" type="button" role="switch"><span>Nivelar la cama antes de imprimir</span><span class="tg" aria-hidden="true"></span></button>
           <div class="spd" role="group" aria-labelledby="spdl"><span class="lbl" id="spdl">Velocidad</span><div class="seg"></div></div>
           <button class="opt lig" type="button" role="switch"><span>Luz de la cámara encendida al imprimir</span><span class="tg" aria-hidden="true"></span></button>
@@ -810,7 +811,12 @@ class CentauriImpresionCard extends CentauriBase {
       : req && !printView ? `<span class="chip warn">Pendiente de OK</span>` : this.statusChip();
 
     // Cómo acabó la última decisión o la retirada (región role="status")
-    if (this.$.outcome.textContent !== outcome) this.$.outcome.textContent = outcome;
+    if (this.$.outcome.textContent !== outcome) {
+      // Si el mensaje se va con la tarjeta aún visible (tras aprobar) y tenía el foco, pasa al primer control útil
+      const hadFocus = !outcome && this.shadowRoot.activeElement === this.$.outcome;
+      this.$.outcome.textContent = outcome;
+      if (hadFocus) this._refocusAfterOutcome = true;
+    }
 
     // Avisos generales (en la retirada también, para ver la causa de un error)
     const err = printView || removal ? this.errorText() : "";
@@ -834,6 +840,11 @@ class CentauriImpresionCard extends CentauriBase {
     if (this._armed === "stop" && !(printView && (ACTIVE.includes(s) || s === "error"))) this._disarm();
     if (this._armed === "approve" && (!req || req.rid !== this._armedRid || !!this._deciding || removal)) this._disarm();
     if (this._armed === "removed" && !removal) this._disarm();
+    if (this._refocusAfterOutcome) {
+      this._refocusAfterOutcome = false;
+      const first = [...this.shadowRoot.querySelectorAll("button")].find((b) => !b.disabled && b.getAttribute("aria-disabled") !== "true" && b.offsetParent !== null);
+      if (first) first.focus();
+    }
     if (outcome && this._outcome.focus) {
       // El botón pulsado ha desaparecido: el foco pasa al mensaje para no caer al principio de la página
       this._outcome.focus = false;

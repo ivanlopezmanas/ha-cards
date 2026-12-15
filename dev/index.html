@@ -374,7 +374,8 @@ function logCall(el, domain, service, data) {
   document.getElementById("log").appendChild(li);
 }
 </script>
-<script src="../centauri-card.js"></script>
+<!-- Con un parámetro que cambia en cada carga, para no probar una copia del .js en caché -->
+<script>document.write(`<script src="../centauri-card.js?v=${Date.now()}"><\/script>`);</script>
 <script>
 document.querySelectorAll("[data-card]").forEach((row) => {
   for (const pair of row.dataset.scns.split(",")) {
