@@ -11,8 +11,8 @@ Tres tarjetas para la impresora ELEGOO Centauri Carbon 2 con la integración
 | Tarjeta | Qué enseña |
 |---|---|
 | `custom:centauri-estado-card` | Cámara en directo con el botón de la luz y el estado («Lista» en reposo). Imprimiendo: progreso, tiempo restante, capa y temperaturas. En reposo: solo las temperaturas. Abajo, una línea con el firmware, la IP y si hay USB. |
-| `custom:centauri-canvas-card` | Bandejas A1–A4 de la CANVAS: círculo con el color del filamento, nombre, material, marca y rango de temperatura de la boquilla. La bandeja en uso va marcada; las vacías, como «Vacía». |
-| `custom:centauri-impresion-card` | Impresión en curso, pensada para ocupar dos columnas del dashboard: miniatura grande que se va rellenando por capas, fichero, progreso, capa, tiempo transcurrido y restante, hora de fin (con «mañana» o la fecha si acaba otro día), filamento, y los botones pausar o reanudar y parar (este con confirmación). |
+| `custom:centauri-canvas-card` | Bandejas A1–A4 de la CANVAS: círculo con el color del filamento, nombre, material, marca y rango de temperatura de la boquilla, y el precio de la bobina en €/kg, editable. La bandeja en uso va marcada; las vacías, como «Vacía». |
+| `custom:centauri-impresion-card` | Impresión en curso, pensada para ocupar dos columnas del dashboard: miniatura grande que se va rellenando por capas, fichero, progreso, capa, tiempo transcurrido y restante, hora de fin (con «mañana» o la fecha si acaba otro día), filamento en g, y los botones pausar o reanudar y parar (este con confirmación). Además: las peticiones de los agentes pendientes de OK, con Aprobar y Rechazar; el trabajo aprobado, en solo lectura; y, al acabar, la retirada de la pieza. |
 
 ### Instalación
 
@@ -27,10 +27,12 @@ Todas son opcionales y valen para las tres tarjetas.
 | Opción | Por defecto | Qué hace |
 |---|---|---|
 | `prefix` | `oficina_centauri_carbon_2` | Parte común de los `entity_id` de la impresora: `sensor.<prefix>_estado_de_impresion`, etc. |
-| `entities` | — | Cambia entidades sueltas: `{ clave: entity_id }`. Claves: `status`, `machine`, `progress`, `remaining`, `elapsed`, `end`, `layer`, `layers`, `file`, `error`, `reason`, `nozzle`, `nozzleTarget`, `bed`, `bedTarget`, `box`, `online`, `camera`, `light`, `cover`, `filament`, `canvas`, `activeTray`, `pause`, `resume`, `stop` y, por bandeja (1–4), `aNColor`, `aNName` y `aNType`; para la línea de info, `ip` y `usb`. |
+| `helpers_prefix` | `printer3d` | Parte común de los helpers y scripts de HA para peticiones, trabajo, retirada y precios: `script.<helpers_prefix>_decide`, `input_text.<helpers_prefix>_pending`, etc. (lista abajo). |
+| `entities` | — | Cambia entidades sueltas: `{ clave: entity_id }`. Claves: `status`, `machine`, `progress`, `remaining`, `elapsed`, `end`, `layer`, `layers`, `file`, `error`, `reason`, `nozzle`, `nozzleTarget`, `bed`, `bedTarget`, `box`, `online`, `camera`, `light`, `cover`, `filament`, `canvas`, `activeTray`, `pause`, `resume`, `stop` y, por bandeja (1–4), `aNColor`, `aNName`, `aNType` y `aNPrice`; para la línea de info, `ip` y `usb`; de los helpers, `approval`, `decide`, `pending`, `pendingFile`, `pendingTrays`, `pendingSummary`, `jobLeveling`, `jobSpeed`, `jobLight`, `jobTrays`, `jobSummary`, `jobPhase`, `jobRemovalBed`, `jobResult` y `partRemoved`. |
 | `title` | `Centauri Carbon 2` | Solo en `centauri-estado-card`: el título de la tarjeta. |
 | `show_info` | `true` | Solo en `centauri-estado-card`: la línea de abajo con firmware · IP · USB. Lo que falte se omite. |
-| `show_idle` | `false` | Solo en `centauri-impresion-card`: sin impresión en marcha, la tarjeta se oculta; con `true` se queda visible y dice «No hay ninguna impresión en marcha». |
+| `show_idle` | `false` | Solo en `centauri-impresion-card`: sin impresión en marcha, sin pieza por retirar y sin petición pendiente, la tarjeta se oculta; con `true` se queda visible y dice «No hay ninguna impresión en marcha». |
+| `approvers` | — (todos) | Solo en `centauri-impresion-card`: lista de `user_id` de HA que ven Aprobar, Rechazar y «Pieza retirada» y pueden cambiar los ajustes. Sin la opción, se enseñan a todos y es HA quien rechaza a quien no corresponda. Los ids se ponen en el dashboard, no en este repo. |
 
 ```yaml
 type: custom:centauri-estado-card
@@ -40,7 +42,7 @@ entities:
 ```
 
 La de impresión se oculta sola cuando no hay ninguna impresión en marcha (ni en
-error). Si se prefiere que lo decida el dashboard, se puede usar `visibility`:
+error), ninguna pieza por retirar y ninguna petición pendiente. Si se prefiere que lo decida el dashboard, se puede usar `visibility`:
 
 ```yaml
 type: custom:centauri-impresion-card
@@ -49,6 +51,54 @@ visibility:
     entity: sensor.oficina_centauri_carbon_2_estado_de_impresion
     state_not: idle
 ```
+
+### Peticiones pendientes de OK (Impresión)
+
+Cuando un agente pide algo que necesita OK, HA arranca `script.printer3d_approval`
+(en `on` mientras espera) y rellena estos `input_text`:
+
+| Helper | Qué lleva |
+|---|---|
+| `input_text.printer3d_pending` | `<id>\|<agente>\|<acción>`; acción: `request_print`, `request_preheat`, `request_resume` o `request_stop` |
+| `input_text.printer3d_pending_file` | El fichero (puede ir vacío) |
+| `input_text.printer3d_pending_trays` | Bandejas cargadas que usará, separadas por ` \| `: `T<n> → A<m>: <material> <nombre> <#color>` |
+| `input_text.printer3d_pending_summary` | En imprimir, `<min> min · <g> g · … · <coste> €` (con `≈` si es aproximado), según el agente; en las demás, una frase |
+
+- **Imprimir:** la tarjeta lo enseña como la impresión (con un hueco para la vista
+  previa, que aún no llega antes de imprimir): quién lo pide, el fichero, las
+  bandejas con su color, tiempo, filamento y coste según el agente, y los
+  **ajustes** que HA aplicará al aprobar: nivelar la cama
+  (`input_boolean.printer3d_job_leveling`), velocidad
+  (`input_select.printer3d_job_speed`: Silencioso, Equilibrado, Deportivo,
+  Ludicrous) y luz (`input_boolean.printer3d_job_light`). Las bandejas no se
+  cambian desde la tarjeta.
+- **Precalentar, reanudar o parar:** un recuadro con quién lo pide, el fichero y la
+  frase, encima de la impresión si la hay.
+- **Aprobar** pide confirmación (como Parar) y nombra lo que se va a hacer;
+  **Rechazar**, no. Las dos llaman a `script.printer3d_decide` con el id de la
+  petición. Si la petición cambia mientras se confirma, la confirmación se anula.
+- Con una pieza por retirar, la tarjeta avisa de que HA rechazará la petición y
+  deja Aprobar desactivado.
+
+### Trabajo aprobado y retirada de la pieza (Impresión)
+
+- Con una impresión aprobada, la tarjeta enseña debajo, en solo lectura, las
+  bandejas (`input_text.printer3d_job_trays`) y el resumen
+  (`input_text.printer3d_job_summary`: fichero, tiempo, gramos, coste, nivelado,
+  velocidad y luz). Si la impresora está imprimiendo otro fichero, no lo enseña.
+- Al acabar, la tarjeta no se oculta mientras `input_select.printer3d_job_phase`
+  esté en `cooling` («Enfriando: cama X °C → sacar por debajo de Y °C», con Y de
+  `input_number.printer3d_job_removal_bed`) o en `ready_to_remove` («Lista para
+  retirar»). Si `input_text.printer3d_job_result` es `stopped` o `error`, añade
+  «revisa y limpia la placa». El botón **Pieza retirada** (con confirmación) llama a
+  `script.printer3d_part_removed`.
+
+### Precio de las bobinas (CANVAS)
+
+Cada bandeja cargada lleva un campo con el precio en €/kg
+(`input_number.printer3d_aN_price_kg`, de 0 a 200 en pasos de 0,5). Se guarda al
+salir del campo o con Intro; un valor fuera de rango se lleva al límite y se
+redondea al paso. Sin el helper, el campo no sale.
 
 ### Línea de información (Estado)
 
@@ -112,9 +162,15 @@ Solo estos, y solo cuando se pulsa el botón:
 | `centauri-impresion-card` | `button.press` | `button.<prefix>_pause_print` | «Pausar» |
 | `centauri-impresion-card` | `button.press` | `button.<prefix>_resume_print` | «Reanudar» |
 | `centauri-impresion-card` | `button.press` | `button.<prefix>_stop_print` | «Parar» y, después, «Sí, parar», con una impresión en marcha o en error (si la integración no marca el botón como `unavailable`). El primer clic solo pide confirmación; la confirmación caduca a los 6 s y se cancela con «No parar» o Escape. |
+| `centauri-impresion-card` | `script.printer3d_decide` | — (datos `{rid, decision}`) | «Aprobar» y, después, «Sí, …» (`decision: approve`), o «Rechazar» (`decision: reject`), con una petición pendiente. La confirmación de Aprobar caduca a los 10 s y se cancela con «Cancelar» o Escape. |
+| `centauri-impresion-card` | `input_boolean.turn_on` / `input_boolean.turn_off` | `input_boolean.printer3d_job_leveling`, `input_boolean.printer3d_job_light` | Interruptores de nivelado y luz, solo con una petición de imprimir pendiente |
+| `centauri-impresion-card` | `input_select.select_option` | `input_select.printer3d_job_speed` | Botones de velocidad, solo con una petición de imprimir pendiente |
+| `centauri-impresion-card` | `script.printer3d_part_removed` | — (sin datos) | «Pieza retirada» y, después, «Sí, ya está retirada», mientras la pieza está por retirar |
+| `centauri-canvas-card` | `input_number.set_value` | `input_number.printer3d_aN_price_kg` | Al cambiar el precio €/kg de una bandeja |
 
-`centauri-canvas-card` no llama a ningún servicio. Ninguna tarjeta inicia
-impresiones.
+Con `approvers`, los botones de decidir, «Pieza retirada» y los ajustes solo
+funcionan para esos usuarios. Ninguna tarjeta inicia impresiones por su cuenta:
+solo aprueban o rechazan peticiones ya validadas por HA.
 
 La cámara se pinta con la tarjeta `picture-entity` de HA (`camera_view: live`).
 
@@ -122,9 +178,12 @@ La cámara se pinta con la tarjeta `picture-entity` de HA (`camera_view: live`).
 
 `dev/index.html` es una página de pruebas con un `hass` simulado y datos de
 ejemplo: imprimiendo, en pausa, en reposo, error, una orden que falla, acaba
-mañana o dentro de varios días, desconectada, CANVAS no conectada y sin datos; la
-línea de info (y `show_info: false`); e Impresión a una y a dos columnas con el
-relleno preparándose, al 30, 42, 70 y 100 % y sin miniatura. Se sirve la raíz del
+mañana o dentro de varios días, desconectada, CANVAS no conectada (y con precios)
+y sin datos; la línea de info (y `show_info: false`); Impresión a una y a dos
+columnas con el relleno preparándose, al 30, 42, 70 y 100 % y sin miniatura; y
+peticiones de imprimir (1 y 4 bandejas), precalentar y parar, el trabajo aprobado
+imprimiendo, la retirada (enfriando, lista, parada, con error), una petición con
+la placa ocupada y una vista por quien no está en `approvers`. Se sirve la raíz del
 repo en local y se abre `/dev/`
 (`?tema=oscuro` para el tema oscuro):
 
@@ -132,5 +191,6 @@ repo en local y se abre `/dev/`
 python3 -m http.server 8766 --bind 127.0.0.1
 ```
 
-Allí `callService` no llama a nada: lo escribe en la consola y simula la
-respuesta de la impresora. Los iconos MDI salen como un marcador.
+Allí `callService` no llama a nada: lo apunta en «Servicios llamados», al pie de
+la página (y en la consola y `window.__calls`), y simula la respuesta de HA o de
+la impresora. Los iconos MDI salen como un marcador.

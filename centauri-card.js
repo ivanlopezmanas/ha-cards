@@ -8,12 +8,17 @@
  *
  * Opciones comunes:
  *   prefix: oficina_centauri_carbon_2   parte común de los entity_id (por defecto, esa)
+ *   helpers_prefix: printer3d            parte común de los helpers y scripts de HA (peticiones, trabajo, precios)
  *   entities: { clave: entity_id }      para cambiar una entidad suelta (claves en ENT)
+ *   approvers: [user_id, …]             quién ve Aprobar/Rechazar y «Pieza retirada» (por defecto, todos)
  *
- * Sin dependencias. Solo llama a servicios de HA: light.toggle y button.press (ver README).
+ * Sin dependencias. Solo llama a los servicios de HA de la tabla del README: light.toggle, button.press,
+ * script.printer3d_decide, script.printer3d_part_removed, input_boolean.turn_on/turn_off,
+ * input_select.select_option e input_number.set_value. No inicia impresiones: solo aprueba o
+ * rechaza peticiones ya validadas por HA.
  */
 
-const CENTAURI_VERSION = "0.2.0";
+const CENTAURI_VERSION = "0.3.0";
 
 const ENT = {
   status: "sensor.{p}_estado_de_impresion",
@@ -44,11 +49,28 @@ const ENT = {
   stop: "button.{p}_stop_print",
   ip: "sensor.{p}_ip_address",
   usb: "binary_sensor.{p}_usb_disk_status",
+  // Helpers y scripts de HA ({h} = helpers_prefix): petición pendiente, ajustes, trabajo aprobado y retirada
+  approval: "script.{h}_approval",
+  decide: "script.{h}_decide",
+  pending: "input_text.{h}_pending",
+  pendingFile: "input_text.{h}_pending_file",
+  pendingTrays: "input_text.{h}_pending_trays",
+  pendingSummary: "input_text.{h}_pending_summary",
+  jobLeveling: "input_boolean.{h}_job_leveling",
+  jobSpeed: "input_select.{h}_job_speed",
+  jobLight: "input_boolean.{h}_job_light",
+  jobTrays: "input_text.{h}_job_trays",
+  jobSummary: "input_text.{h}_job_summary",
+  jobPhase: "input_select.{h}_job_phase",
+  jobRemovalBed: "input_number.{h}_job_removal_bed",
+  jobResult: "input_text.{h}_job_result",
+  partRemoved: "script.{h}_part_removed",
 };
 for (let i = 1; i <= 4; i++) {
   ENT[`a${i}Color`] = `sensor.{p}_a${i}_color`;
   ENT[`a${i}Name`] = `sensor.{p}_a${i}_name`;
   ENT[`a${i}Type`] = `sensor.{p}_a${i}_attributes`;
+  ENT[`a${i}Price`] = `input_number.{h}_a${i}_price_kg`;
 }
 
 const NO_VALUE = ["unknown", "unavailable", "none", "", null, undefined];
@@ -56,6 +78,9 @@ const ACTIVE = ["printing", "printing_recovery", "pausing", "paused", "resuming"
   "homing", "loading", "file_checking", "printers_checking", "print_started", "auto_feeding", "dropping", "lifting", "recovery",
   "filament_unload_paused"];
 const PAUSED = ["paused", "pausing", "filament_unload_paused"];
+/* Fases del trabajo tras imprimir (input_select del trabajo): la tarjeta sigue visible hasta retirar la pieza */
+const REMOVAL = ["cooling", "ready_to_remove"];
+const SPEED = { Silent: "Silencioso", Balanced: "Equilibrado", Sport: "Deportivo", Ludicrous: "Ludicrous" };
 
 /* Texto sobre un fondo tintado: el color del estado mezclado con el del texto, para que se lea en claro y en oscuro */
 const BASE_CSS = `
@@ -100,6 +125,22 @@ const BASE_CSS = `
   .muted { color: var(--mut); font-size: .875rem; }
   @container (max-width: 400px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (prefers-reduced-motion: reduce) { .bar > div { transition: none; } }
+  /* Filas de bandeja (CANVAS y bandejas de una petición o del trabajo aprobado) */
+  .trays { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+  .tray { display: grid; grid-template-columns: auto 40px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 12px;
+          border-radius: var(--r); background: var(--soft); border: 2px solid transparent; }
+  .slotid { font-weight: 500; color: var(--mut2); font-variant-numeric: tabular-nums; }
+  .sw { width: 40px; height: 40px; border-radius: 50%; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--txt) 25%, transparent); }
+  .sw.empty { background: none; box-shadow: none; border: 2px dashed color-mix(in srgb, var(--txt) 30%, transparent); }
+  .mat { font-weight: 500; display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .mat > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .det { font-size: .8125rem; color: var(--mut2); overflow-wrap: anywhere; }
+  .nw { white-space: nowrap; }
+  .trays.ro { gap: 6px; }
+  .trays.ro .tray { padding: 6px 10px; gap: 10px; grid-template-columns: auto 28px minmax(0, 1fr) auto; }
+  .trays.ro .sw { width: 28px; height: 28px; }
+  .tool { font-size: .8125rem; color: var(--mut2); font-variant-numeric: tabular-nums; }
+  .sec { font-size: .8125rem; font-weight: 500; color: var(--mut2); margin: 0 0 6px; }
 `;
 
 class CentauriBase extends HTMLElement {
@@ -115,7 +156,7 @@ class CentauriBase extends HTMLElement {
   }
   id(key) {
     const over = (this._config.entities || {})[key];
-    return over || ENT[key].replace("{p}", this._config.prefix);
+    return over || ENT[key].replace("{p}", this._config.prefix).replace("{h}", this._config.helpers_prefix || "printer3d");
   }
   st(key) { return this._hass && this._hass.states[this.id(key)]; }
   raw(key) { const s = this.st(key); return s ? s.state : undefined; }
@@ -179,6 +220,67 @@ class CentauriBase extends HTMLElement {
     return list.map(([i, l, v]) => `<div class="kpi"><div class="l"><ha-icon icon="${i}"></ha-icon>${l}</div><div class="v">${v}</div></div>`).join("");
   }
   getGridOptions() { return { columns: 12, min_columns: 6 }; }
+  lang() { return (this._hass && this._hass.locale && this._hass.locale.language) || "es"; }
+  /* Número con el formato del idioma de HA ("44.5" → "44,5") */
+  loc(v, max = 1, min = 0) {
+    const n = typeof v === "number" ? v : parseFloat(String(v).replace(",", "."));
+    return Number.isFinite(n) ? n.toLocaleString(this.lang(), { maximumFractionDigits: max, minimumFractionDigits: min }) : String(v);
+  }
+  minutes(v) {
+    v = Math.max(0, Math.round(v));
+    if (v < 60) return `${v} min`;
+    const h = Math.floor(v / 60), m = v % 60;
+    return m ? `${h} h ${m} min` : `${h} h`;
+  }
+  /* Texto de un input_text ("" si no hay) */
+  text(key) { return this.has(key) ? String(this.raw(key)).trim() : ""; }
+  /* Bandejas en el formato de HA: "T0 → A1: PLA PLA Basic #000000 | T1 → A2: …" */
+  parseTrays(str) {
+    return String(str || "").split("|").map((x) => x.trim()).filter(Boolean).map((line) => {
+      const m = line.match(/^T(\d+)\s*(?:→|->)\s*A(\d+)\s*:\s*(.*?)\s*(#[0-9a-f]{6}(?:[0-9a-f]{2})?)?$/i);
+      if (!m) return { raw: line };
+      const words = m[3].split(/\s+/).filter(Boolean);
+      return { tool: m[1], slot: m[2], material: words[0] || "", name: words.slice(1).join(" "), color: m[4] ? m[4].slice(0, 7) : null };
+    });
+  }
+  trayList(list) {
+    return list.map((t) => {
+      if (t.raw) return `<li class="tray"><span></span><span></span><span class="tinfo"><div class="mat"><span>${this.esc(t.raw)}</span></div></span><span></span></li>`;
+      const main = t.name || t.material || "Sin datos";
+      const det = t.name && t.material && !t.name.toLowerCase().includes(t.material.toLowerCase()) ? t.material : "";
+      return `<li class="tray"><span class="slotid">A${this.esc(t.slot)}</span>
+        <span class="sw${t.color ? "" : " empty"}" style="${t.color ? `background:${t.color}` : ""}" title="${this.esc(t.color || "Sin color")}"></span>
+        <span class="tinfo"><div class="mat"><span>${this.esc(main)}</span></div>${det ? `<div class="det">${this.esc(det)}</div>` : ""}</span>
+        <span class="tool" title="Herramienta T${this.esc(t.tool)} del fichero">T${this.esc(t.tool)}</span></li>`;
+    }).join("");
+  }
+  /* Resumen "114 min · 44.5 g · T0 PLA #000000 · ≈ 1.11 € · Nivelado: sí": tiempo, gramos y coste aparte;
+     las bandejas se omiten (van en su lista); "Clave: valor" como par; lo demás, tal cual */
+  parseSummary(str) {
+    const out = { time: null, grams: null, cost: null, file: null, pairs: [], rest: [] };
+    const N = "(≈\\s*)?(\\d+(?:[.,]\\d+)?)\\s*";
+    for (const tok of String(str || "").split(" · ").map((t) => t.trim()).filter(Boolean)) {
+      let m;
+      if ((m = tok.match(new RegExp(`^${N}min$`, "i")))) out.time = { approx: !!m[1], v: parseFloat(m[2].replace(",", ".")) };
+      else if ((m = tok.match(new RegExp(`^${N}g$`, "i")))) out.grams = { approx: !!m[1], v: m[2] };
+      else if ((m = tok.match(new RegExp(`^${N}€$`)))) out.cost = { approx: !!m[1], v: m[2] };
+      else if (/^T\d+\b/.test(tok)) continue;
+      else if (!out.file && /\.(gcode|bgcode|3mf)$/i.test(tok)) out.file = tok;
+      else if ((m = tok.match(/^([^:]{1,24}):\s*(.+)$/))) out.pairs.push([m[1].trim(), m[2].trim()]);
+      else out.rest.push(tok);
+    }
+    return out;
+  }
+  approxTxt(o, txt) { return o ? `${o.approx ? "≈ " : ""}${txt}` : ""; }
+  /* Opción approvers: sin ella, todos ven los botones de decidir (HA rechaza a quien no corresponda) */
+  canDecide() {
+    const ap = this._config.approvers;
+    if (!Array.isArray(ap) || !ap.length) return true;
+    const u = this._hass && this._hass.user;
+    return !!(u && ap.includes(u.id));
+  }
+  call(domain, service, data) { return Promise.resolve().then(() => this._hass.callService(domain, service, data)); }
+  errMsg(e) { return String((e && e.message) || e || "error desconocido").replace(/\.$/, ""); }
 }
 
 /* ---------- Estado ---------- */
@@ -299,25 +401,31 @@ class CentauriCanvasCard extends CentauriBase {
     if (!this._built) {
       const root = this.shadowRoot || this.attachShadow({ mode: "open" });
       root.innerHTML = `<style>${BASE_CSS}
-        .trays { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
-        .tray { display: grid; grid-template-columns: auto 40px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 12px;
-                border-radius: var(--r); background: var(--soft); border: 2px solid transparent; }
         .tray.active { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 7%, transparent); }
-        .slotid { font-weight: 500; color: var(--mut2); font-variant-numeric: tabular-nums; }
-        .sw { width: 40px; height: 40px; border-radius: 50%; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--txt) 25%, transparent); }
-        .sw.empty { background: none; box-shadow: none; border: 2px dashed color-mix(in srgb, var(--txt) 30%, transparent); }
-        .mat { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .det { font-size: .8125rem; color: var(--mut2); overflow-wrap: anywhere; }
-        .nw { white-space: nowrap; }
-        .tag { font-size: .8125rem; font-weight: 500; padding: 3px 10px; border-radius: 999px; white-space: nowrap;
+        .tag { flex: none; font-size: .8125rem; font-weight: 500; padding: 2px 8px; border-radius: 999px; white-space: nowrap;
                background: color-mix(in srgb, var(--acc) 18%, transparent); color: var(--ink-acc); }
+        /* Precio de la bobina: campo pequeño con su unidad, a la derecha de la bandeja */
+        .price { display: inline-flex; align-items: center; gap: 4px; font-size: .8125rem; color: var(--mut2); white-space: nowrap; }
+        .price input { width: 4.5em; min-height: 36px; padding: 4px 6px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--txt) 35%, transparent);
+                       background: var(--card-background-color, transparent); color: var(--txt); font: inherit; font-size: .9375rem;
+                       font-variant-numeric: tabular-nums; text-align: right; }
+        .price input:hover { border-color: color-mix(in srgb, var(--txt) 55%, transparent); }
+        .price input:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; border-color: var(--acc); }
+        .price input[aria-invalid="true"] { border-color: var(--bad); outline: 2px solid var(--bad); }
+        @container (max-width: 360px) {
+          .tray { grid-template-columns: auto 40px minmax(0, 1fr); }
+          .tray .price { grid-column: 3; justify-self: start; }
+        }
       </style>
       <ha-card>
         <div class="head"><div class="title"><ha-icon icon="mdi:palette"></ha-icon><span>Bandejas CANVAS</span></div><span class="chipwrap"></span></div>
         <div class="notewrap"></div>
         <ul class="trays"></ul>
+        <div class="errwrap alertwrap" aria-live="polite"></div>
       </ha-card>`;
-      this.$ = { chip: root.querySelector(".chipwrap"), note: root.querySelector(".notewrap"), trays: root.querySelector(".trays") };
+      this.$ = { chip: root.querySelector(".chipwrap"), note: root.querySelector(".notewrap"), trays: root.querySelector(".trays"), err: root.querySelector(".errwrap") };
+      this.$.trays.addEventListener("change", (e) => { if (e.target.matches("input[data-tray]")) this._setPrice(e.target); });
+      this.$.trays.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches("input[data-tray]")) e.target.blur(); });
       this._built = true;
     }
     if (!this.st("canvas") && !this.st("a1Type")) {
@@ -325,6 +433,7 @@ class CentauriCanvasCard extends CentauriBase {
       this.$.note.innerHTML = `<div class="note"><ha-icon icon="mdi:help-circle-outline"></ha-icon><span>No encuentro las bandejas
         (<code>${this.esc(this.id("a1Type"))}</code>). Revisa la opción <code>prefix</code> de la tarjeta.</span></div>`;
       this.$.trays.innerHTML = "";
+      this._html = "";
       return;
     }
     const on = this.raw("canvas") === "on";
@@ -349,154 +458,630 @@ class CentauriCanvasCard extends CentauriBase {
       const main = name || type;
       const det = [name && name !== type ? type : "", a.brand, range].filter(Boolean).map((x) => `<span class="nw">${this.esc(x)}</span>`).join(" · ");
       const isActive = active === i - 1;
+      // Precio €/kg (helper de HA), solo en las bandejas cargadas y si el helper existe
+      const pSt = loaded ? this.st(`a${i}Price`) : null;
+      const price = pSt ? `<label class="price"><input type="text" inputmode="decimal" autocomplete="off" data-tray="${i}"
+          aria-label="Precio de la bobina de A${i}, en euros por kilo"><span aria-hidden="true">€/kg</span></label>` : "<span></span>";
       html += `<li class="tray${isActive ? " active" : ""}"${isActive ? ' aria-current="true"' : ""}>
         <span class="slotid">A${i}</span>
         <span class="sw${col ? "" : " empty"}" style="${col ? `background:${col}` : ""}" title="${this.esc(col || "Sin color")}"></span>
-        <span class="info"><div class="mat">${loaded ? this.esc(main) : '<span class="muted">Vacía</span>'}</div>
+        <span class="tinfo"><div class="mat">${loaded ? `<span>${this.esc(main)}</span>` : '<span class="muted">Vacía</span>'}${isActive ? '<span class="tag">En uso</span>' : ""}</div>
           ${det ? `<div class="det">${det}</div>` : ""}</span>
-        ${isActive ? '<span class="tag">En uso</span>' : "<span></span>"}
+        ${price}
       </li>`;
     }
-    this.$.trays.innerHTML = html;
+    // Se repinta solo si cambia algo distinto del precio, para no quitar el foco del campo mientras se escribe
+    if (html !== this._html) { this.$.trays.innerHTML = html; this._html = html; }
+    this.$.trays.querySelectorAll("input[data-tray]").forEach((inp) => {
+      if (this.shadowRoot.activeElement === inp) return;
+      const v = this.num(`a${inp.dataset.tray}Price`);
+      inp.value = v === null ? "" : this.loc(v, 2);
+      inp.removeAttribute("aria-invalid");
+    });
+    const pe = this._priceError;
+    this.$.err.innerHTML = pe ? `<div class="alert" role="alert"><ha-icon icon="mdi:alert-circle"></ha-icon>
+      <span>No se pudo guardar el precio de A${pe.tray}: ${this.esc(pe.msg)}. Inténtalo de nuevo.</span></div>` : "";
+  }
+  _setPrice(inp) {
+    const i = inp.dataset.tray, key = `a${i}Price`;
+    const a = (this.st(key) || {}).attributes || {};
+    const min = Number(a.min ?? 0), max = Number(a.max ?? 200), step = Number(a.step ?? 0.5) || 0.5;
+    let v = parseFloat(String(inp.value).replace(",", "."));
+    if (!Number.isFinite(v)) { inp.setAttribute("aria-invalid", "true"); return; }
+    v = Math.min(max, Math.max(min, Math.round(v / step) * step));
+    inp.value = this.loc(v, 2);
+    inp.removeAttribute("aria-invalid");
+    if (v === this.num(key)) return;
+    this._priceError = null;
+    this.call("input_number", "set_value", { entity_id: this.id(key), value: v })
+      .then(() => { if (this._priceError && this._priceError.tray === i) { this._priceError = null; this._render(); } })
+      .catch((e) => { this._priceError = { tray: i, msg: this.errMsg(e) }; this._render(); });
   }
 }
 
 /* ---------- Impresión ---------- */
+/* Qué pide cada acción de una petición pendiente */
+const ACTIONS = {
+  request_print: { verb: "imprimir", yes: "Sí, imprimir", busy: "Aprobando…" },
+  request_preheat: { verb: "precalentar la impresora", yes: "Sí, precalentar", busy: "Aprobando…" },
+  request_resume: { verb: "reanudar la impresión", yes: "Sí, reanudar", busy: "Aprobando…" },
+  request_stop: { verb: "parar la impresión", yes: "Sí, parar", busy: "Aprobando…", danger: true },
+};
+
 class CentauriImpresionCard extends CentauriBase {
   static getStubConfig() { return { prefix: "oficina_centauri_carbon_2" }; }
   getCardSize() { return 6; }
-  _render() {
-    if (!this._hass || !this._config) return;
-    if (!this._built) {
-      const root = this.shadowRoot || this.attachShadow({ mode: "open" });
-      root.innerHTML = `<style>${BASE_CSS}
-        /* Una columna: miniatura a la izquierda de los datos. Ancho (dos columnas del dashboard): miniatura grande a la izquierda. */
-        .main { display: grid; gap: 14px; align-items: center; grid-template-columns: 120px minmax(0, 1fr);
-                grid-template-areas: "thumb info" "kpis kpis" "btns btns" "confirm confirm"; }
-        .thumb { grid-area: thumb; } .info { grid-area: info; min-width: 0; } .kpis { grid-area: kpis; } .btns { grid-area: btns; } .confirm { grid-area: confirm; }
-        .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-        @container (max-width: 560px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-        @container (max-width: 300px) { .main { grid-template-columns: 80px minmax(0, 1fr); gap: 12px; } }
-        @container (min-width: 620px) {
-          .main { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); column-gap: 20px; align-items: start;
-                  grid-template-areas: "thumb info" "thumb kpis" "thumb btns" "thumb confirm"; grid-template-rows: auto auto auto 1fr; }
-          .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-          .thumb { max-width: 420px; }
-        }
-        /* Miniatura con relleno por capas: debajo, la imagen apagada; encima, la misma imagen recortada desde abajo */
-        .thumb { position: relative; width: 100%; aspect-ratio: 1; border-radius: var(--r); overflow: hidden; background: var(--soft); }
-        .thumb > div { position: absolute; inset: 0; background: center/contain no-repeat; }
-        .thumb .dim { filter: grayscale(1); opacity: .3; }
-        .thumb .on { transition: clip-path .6s; }
-        .thumb.nopic .on { background: color-mix(in srgb, var(--acc) 22%, transparent); }
-        .thumb .edge { inset: auto 0 auto 0; height: 2px; background: var(--acc); opacity: .85; transition: top .6s; }
-        .thumb .ph { display: none; place-items: center; align-content: center; gap: 4px; color: var(--mut2); font-size: .8125rem; text-align: center; padding: 6px; }
-        .thumb.nopic .ph { display: grid; }
-        .thumb .ph ha-icon { --mdc-icon-size: 32px; }
-        @media (prefers-reduced-motion: reduce) { .thumb .on, .thumb .edge { transition: none; } }
-        .file { font-weight: 500; overflow-wrap: anywhere; }
-        .pct { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: .875rem; color: var(--mut); margin: 8px 0 6px; }
-        .pct b { color: var(--txt); font-size: 1.25rem; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
-        .pct span { text-align: right; }
-        .confirm { font-size: .875rem; color: var(--ink-bad); margin: -4px 0 0; }
-        .confirm:empty { display: none; }
-      </style>
-      <ha-card>
-        <div class="head"><div class="title"><ha-icon icon="mdi:printer-3d"></ha-icon><span>Impresión</span></div><span class="chipwrap"></span></div>
-        <div class="notewrap"></div>
-        <div class="main">
-          <div class="thumb" role="img"><div class="ph"><ha-icon icon="mdi:cube-outline"></ha-icon><span>Sin miniatura</span></div>
-            <div class="dim"></div><div class="on"></div><div class="edge"></div></div>
-          <div class="info"><div class="file"></div><div class="pct"><b class="p"></b><span class="lay"></span></div>
-            <div class="bar" role="progressbar" aria-label="Progreso de la impresión" aria-valuemin="0" aria-valuemax="100"><div></div></div></div>
-        <div class="kpis"></div>
+  _build() {
+    const root = this.shadowRoot || this.attachShadow({ mode: "open" });
+    root.innerHTML = `<style>${BASE_CSS}
+      ha-card > * { min-width: 0; }
+      /* Una columna: miniatura a la izquierda de los datos. Ancho (dos columnas del dashboard): miniatura grande a la izquierda. */
+      /* Las áreas de la rejilla las pone _areas() con lo que se ve, para que lo oculto no deje huecos */
+      .main { display: grid; gap: 14px; align-items: center; grid-template-columns: 120px minmax(0, 1fr); grid-template-areas: var(--an); }
+      .main > .thumb { grid-area: thumb; } .info { grid-area: info; min-width: 0; } .main > .kpis { grid-area: kpis; } .main > .btns { grid-area: btns; }
+      .main > .confirm { grid-area: confirm; } .rm { grid-area: rm; } .job { grid-area: job; min-width: 0; }
+      .main > .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      @container (max-width: 560px) { .main > .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      @container (max-width: 300px) { .main, .req { grid-template-columns: 80px minmax(0, 1fr); gap: 12px; } }
+      @container (min-width: 620px) {
+        .main { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); column-gap: 20px; align-items: start;
+                grid-template-areas: var(--aw); grid-template-rows: var(--rw); }
+        .main > .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .thumb { max-width: 420px; }
+      }
+      /* Miniatura con relleno por capas: debajo, la imagen apagada; encima, la misma imagen recortada desde abajo */
+      .thumb { position: relative; width: 100%; aspect-ratio: 1; border-radius: var(--r); overflow: hidden; background: var(--soft); }
+      .thumb > div { position: absolute; inset: 0; background: center/contain no-repeat; }
+      .thumb .dim { filter: grayscale(1); opacity: .3; }
+      .thumb .on { transition: clip-path .6s; }
+      .thumb.nopic .on { background: color-mix(in srgb, var(--acc) 22%, transparent); }
+      .thumb .edge { inset: auto 0 auto 0; height: 2px; background: var(--acc); opacity: .85; transition: top .6s; }
+      .thumb .ph { display: none; place-items: center; align-content: center; gap: 4px; color: var(--mut2); font-size: .8125rem; text-align: center; padding: 6px; }
+      .thumb.nopic .ph { display: grid; }
+      .thumb .ph ha-icon { --mdc-icon-size: 32px; }
+      @media (prefers-reduced-motion: reduce) { .thumb .on, .thumb .edge { transition: none; } }
+      .file { font-weight: 500; overflow-wrap: anywhere; }
+      .pct { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: .875rem; color: var(--mut); margin: 8px 0 6px; }
+      .pct b { color: var(--txt); font-size: 1.25rem; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .pct span { text-align: right; }
+      .confirm { font-size: .875rem; color: var(--ink-bad); margin: -4px 0 0; }
+      .confirm:empty { display: none; }
+      .btn.primary { --pri: color-mix(in srgb, var(--acc) 70%, #000); background: var(--pri); border-color: var(--pri); color: #fff; font-weight: 500; }
+      .btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--pri) 85%, #000); }
+
+      /* Petición pendiente. Imprimir: vista completa (como la impresión, con hueco para la miniatura).
+         Las demás acciones: un recuadro compacto, encima de la impresión si la hay. */
+      .req { display: grid; gap: 14px; align-items: center; grid-template-columns: 120px minmax(0, 1fr); grid-template-areas: var(--an); }
+      .req > .thumb { grid-area: thumb; } .rhead { grid-area: head; min-width: 0; } .rtrays { grid-area: trays; } .rsum { grid-area: sum; }
+      .radj { grid-area: adj; } .rwarn { grid-area: warn; } .req > .btns { grid-area: btns; } .req > .confirm { grid-area: confirm; }
+      @container (min-width: 620px) {
+        .req { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); column-gap: 20px; align-items: start;
+               grid-template-areas: var(--aw); grid-template-rows: var(--rw); }
+      }
+      .req.compact { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: var(--ac); gap: 12px;
+                     padding: 12px; border-radius: var(--r); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+                     background: color-mix(in srgb, var(--warn) 8%, transparent); }
+      .req.compact > .thumb, .req.compact .rtrays, .req.compact .radj { display: none; }
+      .req.compact .rsum .sec { display: none; }
+      .card.blocked .req { order: 3; }
+      .who { display: flex; align-items: center; gap: 6px; font-size: .9375rem; color: var(--ink-warn); font-weight: 500; margin-bottom: 4px; }
+      .who ha-icon { flex: none; }
+      .rsum .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      @container (max-width: 400px) { .rsum .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } .rsum .kpi { padding: 8px 10px; } .rsum .kpi .v { font-size: 1rem; } }
+      .phrase { margin: 0; font-size: .9375rem; overflow-wrap: anywhere; }
+      .phrase:empty { display: none; }
+      .rsum .kpis:empty { display: none; }
+      .rsum .kpis:not(:empty) + .phrase { margin-top: 8px; color: var(--mut2); font-size: .875rem; }
+      .rwarn { display: grid; gap: 8px; }
+      .rwarn:empty { display: none; }
+      /* Ajustes: interruptores (fila entera pulsable) y velocidad como grupo de botones */
+      .radj { display: grid; gap: 4px; }
+      .opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 6px 12px; border-radius: var(--r);
+             border: 0; background: var(--soft); color: var(--txt); font: inherit; font-size: .9375rem; text-align: left; cursor: pointer; width: 100%; }
+      .opt:hover:not(:disabled) { background: color-mix(in srgb, var(--txt) 8%, transparent); }
+      .opt:disabled { cursor: default; }
+      .opt:disabled > span:first-child { color: var(--mut2); }
+      .opt .tg { flex: none; position: relative; width: 40px; height: 24px; border-radius: 12px; background: color-mix(in srgb, var(--txt) 30%, transparent); transition: background-color .2s; }
+      .opt .tg::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff;
+                        box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .2s; }
+      .opt[aria-checked="true"] .tg { background: color-mix(in srgb, var(--acc) 70%, #000); }
+      .opt[aria-checked="true"] .tg::after { transform: translateX(16px); }
+      .opt:disabled .tg { opacity: .5; }
+      .opt .st { font-size: .8125rem; color: var(--mut2); margin-left: auto; }
+      .spd { padding: 6px 12px 10px; border-radius: var(--r); background: var(--soft); }
+      .spd .lbl { display: block; font-size: .9375rem; margin: 4px 0 8px; }
+      .seg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+      @container (max-width: 440px) { .seg { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      .seg button { min-height: 40px; border-radius: 8px; border: 1px solid var(--line); background: var(--card-background-color, transparent); color: var(--txt);
+                    font: inherit; font-size: .875rem; cursor: pointer; padding: 4px 6px; overflow-wrap: anywhere; }
+      .seg button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--txt) 40%, transparent); }
+      .seg button[aria-pressed="true"] { border: 2px solid var(--acc); background: color-mix(in srgb, var(--acc) 14%, transparent); color: var(--ink-acc); font-weight: 500; }
+      .seg button:disabled { cursor: default; opacity: .6; }
+      @media (prefers-reduced-motion: reduce) { .opt .tg, .opt .tg::after { transition: none; } }
+
+      /* Trabajo aprobado (solo lectura) */
+      .job { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+      .job .sec { margin: 0; }
+      .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px 12px; margin: 0; }
+      .facts div { min-width: 0; }
+      .facts dt { font-size: .8125rem; color: var(--mut2); }
+      .facts dd { margin: 0; font-size: .9375rem; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+      .facts:empty { display: none; }
+
+      /* Retirada de la pieza */
+      .rm { border-radius: var(--r); padding: 12px; display: grid; gap: 10px; background: color-mix(in srgb, var(--acc) 10%, transparent); }
+      .rm.ready { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+      .rm .rmt { display: flex; gap: 8px; align-items: flex-start; font-weight: 500; font-size: 1rem; }
+      .rm .rmt ha-icon { flex: none; --mdc-icon-size: 22px; color: var(--ink-acc); }
+      .rm.ready .rmt ha-icon { color: var(--ink-ok); }
+      .rm .rms { font-size: .875rem; color: var(--mut2); margin: -4px 0 0 30px; }
+      .rm .rms:empty { display: none; }
+      .rm .rmw { font-size: .875rem; color: var(--ink-warn); font-weight: 500; margin: 0 0 0 30px; }
+      .rm .rmw:empty { display: none; }
+      .rm .btns { grid-template-columns: 1fr 1fr; }
+      .rm .btns.single { grid-template-columns: 1fr; }
+    </style>
+    <ha-card class="card">
+      <div class="head"><div class="title"><ha-icon icon="mdi:printer-3d"></ha-icon><span>Impresión</span></div><span class="chipwrap"></span></div>
+      <div class="notewrap"></div>
+      <section class="req" hidden aria-labelledby="rwho">
+        <div class="thumb nopic rthumb" role="img" aria-label="Sin vista previa de la pieza"><div class="ph"><ha-icon icon="mdi:image-off-outline"></ha-icon><span>Sin vista previa</span></div></div>
+        <div class="rhead"><div class="who" id="rwho"><ha-icon icon="mdi:account-clock-outline"></ha-icon><span class="whot"></span></div><div class="file rfile"></div></div>
+        <div class="rtrays"><div class="sec">Bandejas cargadas que usará</div><ul class="trays ro"></ul></div>
+        <div class="rsum"><div class="sec">Según el agente</div><div class="kpis"></div><p class="phrase"></p></div>
+        <div class="radj"><div class="sec">Ajustes de la impresión</div>
+          <button class="opt lev" type="button" role="switch"><span>Nivelar la cama antes de imprimir</span><span class="tg" aria-hidden="true"></span></button>
+          <div class="spd" role="group" aria-labelledby="spdl"><span class="lbl" id="spdl">Velocidad</span><div class="seg"></div></div>
+          <button class="opt lig" type="button" role="switch"><span>Luz de la cámara encendida al imprimir</span><span class="tg" aria-hidden="true"></span></button>
+        </div>
+        <div class="rwarn" aria-live="polite"></div>
         <div class="btns">
+          <button class="btn reject" type="button"><ha-icon icon="mdi:close"></ha-icon><span>Rechazar</span></button>
+          <button class="btn rcancel" type="button" hidden><ha-icon icon="mdi:arrow-u-left-top"></ha-icon><span>Cancelar</span></button>
+          <button class="btn primary approve" type="button"><ha-icon icon="mdi:check"></ha-icon><span>Aprobar</span></button>
+        </div>
+        <p class="confirm rconfirm" aria-live="polite"></p>
+      </section>
+      <div class="main">
+        <div class="thumb mthumb" role="img"><div class="ph"><ha-icon icon="mdi:cube-outline"></ha-icon><span>Sin miniatura</span></div>
+          <div class="dim"></div><div class="on"></div><div class="edge"></div></div>
+        <div class="info"><div class="file mfile"></div><div class="pctwrap"><div class="pct"><b class="p"></b><span class="lay"></span></div>
+          <div class="bar" role="progressbar" aria-label="Progreso de la impresión" aria-valuemin="0" aria-valuemax="100"><div></div></div></div></div>
+        <div class="rm" hidden>
+          <div class="rmt"><ha-icon></ha-icon><span class="rmtt"></span></div>
+          <p class="rms"></p>
+          <p class="rmw"></p>
+          <div class="btns single">
+            <button class="btn mcancel" type="button" hidden><ha-icon icon="mdi:arrow-u-left-top"></ha-icon><span>Cancelar</span></button>
+            <button class="btn primary removed" type="button"><ha-icon icon="mdi:hand-back-left-outline"></ha-icon><span>Pieza retirada</span></button>
+          </div>
+          <p class="confirm mconfirm" aria-live="polite"></p>
+        </div>
+        <div class="kpis mk"></div>
+        <div class="btns pbtns">
           <button class="btn pause" type="button"><ha-icon icon="mdi:pause"></ha-icon><span>Pausar</span></button>
           <button class="btn resume" type="button"><ha-icon icon="mdi:play"></ha-icon><span>Reanudar</span></button>
           <button class="btn cancel" type="button" hidden><ha-icon icon="mdi:close"></ha-icon><span>No parar</span></button>
           <button class="btn danger stop" type="button"><ha-icon icon="mdi:stop"></ha-icon><span>Parar</span></button>
         </div>
-        <p class="confirm" aria-live="polite"></p>
-        </div>
-      </ha-card>`;
-      const q = (s) => root.querySelector(s);
-      this.$ = { chip: q(".chipwrap"), note: q(".notewrap"), body: q(".main"), thumb: q(".thumb"), dim: q(".thumb .dim"), on: q(".thumb .on"), edge: q(".thumb .edge"), file: q(".file"), p: q(".p"), lay: q(".lay"),
-                 barWrap: q(".bar"), bar: q(".bar > div"), kpis: q(".kpis"), btns: q(".btns"), pause: q(".pause"), resume: q(".resume"),
-                 cancel: q(".cancel"), stop: q(".stop"), stopTxt: q(".stop span"), confirm: q(".confirm") };
-      this.$.pause.addEventListener("click", () => this._send("pause"));
-      this.$.resume.addEventListener("click", () => this._send("resume"));
-      this.$.stop.addEventListener("click", () => this._stop());
-      this.$.cancel.addEventListener("click", () => this._disarm());
-      root.addEventListener("keydown", (e) => { if (e.key === "Escape" && this._armed) this._disarm(); });
-      this._built = true;
-    }
-    this.$.chip.innerHTML = this.statusChip();
-    const s = this.raw("status");
-    if (this._pending && (s !== this._pending.from || Date.now() > this._pending.until)) this._pending = null;
+        <p class="confirm pconfirm" aria-live="polite"></p>
+        <div class="job" hidden><div class="sec">Trabajo aprobado</div><ul class="trays ro"></ul><dl class="facts"></dl></div>
+      </div>
+    </ha-card>`;
+    const q = (s) => root.querySelector(s);
+    this.$ = { card: q("ha-card"), chip: q(".chipwrap"), note: q(".notewrap"), body: q(".main"), thumb: q(".mthumb"), dim: q(".mthumb .dim"), on: q(".mthumb .on"),
+               edge: q(".mthumb .edge"), file: q(".mfile"), pctwrap: q(".pctwrap"), p: q(".p"), lay: q(".lay"), barWrap: q(".bar"), bar: q(".bar > div"), kpis: q(".mk"),
+               btns: q(".pbtns"), pause: q(".pause"), resume: q(".resume"), cancel: q(".cancel"), stop: q(".stop"), stopTxt: q(".stop span"), confirm: q(".pconfirm"),
+               job: q(".job"), jobTrays: q(".job .trays"), facts: q(".facts"),
+               req: q(".req"), whot: q(".whot"), rfile: q(".rfile"), rtrays: q(".rtrays .trays"), rkpis: q(".rsum .kpis"), phrase: q(".phrase"), radj: q(".radj"),
+               lev: q(".lev"), lig: q(".lig"), seg: q(".seg"), rwarn: q(".rwarn"), rbtns: q(".req > .btns"), reject: q(".reject"), rcancel: q(".rcancel"), approve: q(".approve"),
+               approveTxt: q(".approve span"), rconfirm: q(".rconfirm"),
+               rm: q(".rm"), rmIcon: q(".rmt ha-icon"), rmt: q(".rmtt"), rms: q(".rms"), rmw: q(".rmw"), rmBtns: q(".rm .btns"), mcancel: q(".mcancel"), removed: q(".removed"),
+               removedTxt: q(".removed span"), mconfirm: q(".mconfirm") };
+    this.$.pause.addEventListener("click", () => this._send("pause"));
+    this.$.resume.addEventListener("click", () => this._send("resume"));
+    this.$.stop.addEventListener("click", () => this._confirmOr("stop", () => { this._disarm(); this._send("stop"); }));
+    this.$.approve.addEventListener("click", () => this._confirmOr("approve", () => this._decide("approve")));
+    this.$.reject.addEventListener("click", () => this._decide("reject"));
+    this.$.removed.addEventListener("click", () => this._confirmOr("removed", () => this._partRemoved()));
+    for (const b of [this.$.cancel, this.$.rcancel, this.$.mcancel]) b.addEventListener("click", () => this._disarm());
+    this.$.lev.addEventListener("click", () => this._toggle("jobLeveling"));
+    this.$.lig.addEventListener("click", () => this._toggle("jobLight"));
+    this.$.seg.addEventListener("click", (e) => { const b = e.target.closest("button[data-opt]"); if (b) this._speed(b.dataset.opt); });
+    this.shadowRoot.addEventListener("keydown", (e) => { if (e.key === "Escape" && this._armed) this._disarm(); });
+    this._busy = {};
+    this._built = true;
+  }
 
+  /* Rejilla con solo las áreas visibles: en estrecho, la miniatura junto a la primera y el resto debajo a todo
+     el ancho; en ancho (≥ 620 px), la miniatura a la izquierda y todo lo demás en la columna derecha. */
+  _areas(el, first, rest) {
+    const vis = rest.filter(([, node]) => node && !node.hidden && !(node.matches(".confirm") && !node.textContent)).map(([a]) => a);
+    el.style.setProperty("--an", [`"thumb ${first}"`, ...vis.map((a) => `"${a} ${a}"`)].join(" "));
+    el.style.setProperty("--aw", [`"thumb ${first}"`, ...vis.map((a) => `"thumb ${a}"`)].join(" "));
+    el.style.setProperty("--rw", vis.length ? `repeat(${vis.length}, auto) 1fr` : "auto 1fr");
+    el.style.setProperty("--ac", [first, ...vis].map((a) => `"${a}"`).join(" "));
+  }
+  /* Petición pendiente de HA: script de aprobación en marcha e input_text "id|agente|acción" */
+  _request() {
+    if (this.raw("approval") !== "on") return null;
+    const [rid, agent, action] = this.text("pending").split("|").map((x) => x.trim());
+    if (!rid || !action) return null;
+    return { rid, agent: agent || "", action, file: this.text("pendingFile"), trays: this.text("pendingTrays"), summary: this.text("pendingSummary") };
+  }
+  /* Trabajo aprobado (congelado). Si el fichero que imprime no es el del trabajo (p. ej., lanzado desde la
+     pantalla de la impresora), no se enseña: sería el de una impresión anterior. */
+  _job() {
+    const trays = this.text("jobTrays"), summary = this.text("jobSummary");
+    if (!trays && !summary) return null;
+    const sum = this.parseSummary(summary);
+    const cur = this.has("file") ? String(this.raw("file")).trim() : "";
+    if (cur && sum.file && cur !== sum.file) return null;
+    return { trays: this.parseTrays(trays), sum };
+  }
+
+  _render() {
+    if (!this._hass || !this._config) return;
+    if (!this._built) this._build();
+    const s = this.raw("status");
+    const now = Date.now();
+    if (this._pending && (s !== this._pending.from || now > this._pending.until)) this._pending = null;
     if (this._sendError && s !== this._sendError.from) this._sendError = null;
+    for (const k of Object.keys(this._busy)) if (this.raw(k) !== this._busy[k].from || now > this._busy[k].until) delete this._busy[k];
+
+    const req = this._request();
+    if (this._deciding && (!req || req.rid !== this._deciding.rid || now > this._deciding.until)) this._deciding = null;
+    if (this._decideError && (!req || req.rid !== this._decideError.rid)) this._decideError = null;
 
     const connected = !this.missing() && !this.offline();
+    const phase = this.raw("jobPhase");
     const running = ACTIVE.includes(s) || s === "error" || !!this._pending;
-    // Sin impresión en marcha la tarjeta se oculta (salvo show_idle o vista previa del editor de HA)
-    const idle = connected && !running;
+    // Fase de retirada (enfriando o lista para retirar): manda sobre «error» o «complete» de la impresora,
+    // pero no sobre una impresión que esté en marcha.
+    const removal = REMOVAL.includes(phase) && !ACTIVE.includes(s);
+    const printView = connected && running && !removal;
+    const showBody = printView || removal;
+    if (!removal && this._removing) this._removing = null;
+    if (!removal && this._removeError) this._removeError = null;
+
+    // Se oculta solo si no hay nada que enseñar: ni impresión, ni retirada pendiente, ni petición (salvo show_idle o el editor de HA)
+    const idle = connected && !showBody && !req;
     const hide = idle && !this._config.show_idle && !this.preview;
     this.hidden = hide;
     this.style.display = hide ? "none" : "";
-    const show = connected && !idle;
-    this.$.body.hidden = !show;
-    if (!show) {
-      this.$.note.innerHTML = this.missing() ? this.missingNote()
-        : this.offline() ? `<div class="note"><ha-icon icon="mdi:lan-disconnect"></ha-icon><span>Sin conexión con la impresora.</span></div>`
-        : `<div class="note"><ha-icon icon="mdi:printer-3d-off"></ha-icon><span>No hay ninguna impresión en marcha.</span></div>`;
-      this._disarm();
-      return;
-    }
-    const err = this.errorText();
+
+    this.$.chip.innerHTML = removal ? this._resultChip()
+      : req && !printView ? `<span class="chip warn">Pendiente de OK</span>` : this.statusChip();
+
+    // Avisos generales
+    const err = printView ? this.errorText() : "";
     const VERB = { pause: "pausar", resume: "reanudar", stop: "parar" };
     const se = this._sendError;
-    this.$.note.innerHTML =
-      (err ? `<div class="alert" role="alert"><ha-icon icon="mdi:alert-circle"></ha-icon><span>${this.esc(err)}</span></div>` : "") +
-      (se ? `<div class="alert" role="alert"><ha-icon icon="mdi:alert-circle"></ha-icon>
+    let note = "";
+    if (this.missing() && !removal) note = this.missingNote();
+    else if (this.offline() && !removal) note = `<div class="note"><ha-icon icon="mdi:lan-disconnect"></ha-icon><span>Sin conexión con la impresora.</span></div>`;
+    else if (!showBody && !req) note = `<div class="note"><ha-icon icon="mdi:printer-3d-off"></ha-icon><span>No hay ninguna impresión en marcha.</span></div>`;
+    note += (err ? `<div class="alert" role="alert"><ha-icon icon="mdi:alert-circle"></ha-icon><span>${this.esc(err)}</span></div>` : "") +
+      (se && printView ? `<div class="alert" role="alert"><ha-icon icon="mdi:alert-circle"></ha-icon>
         <span>No se pudo ${VERB[se.key]}: ${this.esc(se.msg)}. Inténtalo de nuevo.</span></div>` : "");
+    this.$.note.innerHTML = note;
 
+    this._renderRequest(req, { compact: !!req && (req.action !== "request_print" || printView || removal), blocked: removal });
+    this.$.card.classList.toggle("blocked", removal);
+    this.$.body.hidden = !showBody;
+    if (showBody) this._renderBody(s, removal);
+
+    // Una confirmación abierta se cierra si lo que confirmaba ya no está
+    if (this._armed === "stop" && !(printView && (ACTIVE.includes(s) || s === "error"))) this._disarm();
+    if (this._armed === "approve" && (!req || req.rid !== this._armedRid || !!this._deciding || removal)) this._disarm();
+    if (this._armed === "removed" && !removal) this._disarm();
+  }
+
+  _resultChip() {
+    const r = this.text("jobResult");
+    if (r === "stopped") return `<span class="chip warn">Parada</span>`;
+    if (r === "error") return `<span class="chip bad">Acabó con error</span>`;
+    return `<span class="chip ok">Terminada</span>`;
+  }
+
+  /* ----- Petición pendiente ----- */
+  _renderRequest(req, { compact, blocked }) {
+    const $ = this.$;
+    $.req.hidden = !req;
+    if (!req) return;
+    const A = ACTIONS[req.action] || { verb: `«${req.action}»`, yes: "Sí, aprobar", busy: "Aprobando…" };
+    const isPrint = req.action === "request_print";
+    $.req.classList.toggle("compact", compact);
+    const agent = req.agent ? req.agent.charAt(0).toUpperCase() + req.agent.slice(1) : "Un agente";
+    $.whot.textContent = `${agent} pide ${A.verb}`;
+    $.rfile.textContent = req.file;
+    $.rfile.hidden = !req.file;
+
+    // Bandejas (las cargadas de verdad, según HA)
+    const trays = this.parseTrays(req.trays);
+    const th = trays.length ? this.trayList(trays) : `<li class="muted">HA no ha indicado bandejas.</li>`;
+    if ($.rtrays._h !== th) { $.rtrays.innerHTML = th; $.rtrays._h = th; }
+
+    // Resumen según el agente: en print, tiempo, filamento y coste; en las demás, una frase
+    const sum = this.parseSummary(req.summary);
+    const k = [];
+    if (sum.time) k.push(["mdi:timer-outline", "Tiempo", this.approxTxt(sum.time, this.minutes(sum.time.v))]);
+    if (sum.grams) k.push(["mdi:weight-gram", "Filamento", this.approxTxt(sum.grams, `${this.loc(sum.grams.v, 1)} g`)]);
+    if (sum.cost) k.push(["mdi:currency-eur", "Coste", this.approxTxt(sum.cost, `${this.loc(sum.cost.v, 2, 2)} €`)]);
+    $.rkpis.innerHTML = this.kpis(k.map(([i, l, v]) => [i, l, this.esc(v)]));
+    const adjKeys = /^(nivelado|velocidad|luz)$/i;
+    const extra = [...sum.pairs.filter(([kk]) => !(isPrint && adjKeys.test(kk))).map(([kk, v]) => `${kk}: ${v}`), ...sum.rest];
+    if (!isPrint && sum.file && sum.file !== req.file) extra.unshift(sum.file);
+    $.phrase.textContent = extra.join(" · ");
+
+    // Ajustes (solo en print; deshabilitados para quien no decide o mientras se decide)
+    const can = this.canDecide();
+    $.radj.hidden = !isPrint;
+    if (isPrint) {
+      const lock = !can || !!this._deciding;
+      this._switch($.lev, "jobLeveling", lock);
+      this._switch($.lig, "jobLight", lock);
+      this._renderSpeed(lock);
+    }
+
+    // Avisos: placa ocupada, error al decidir, quién decide
+    const w = [];
+    if (blocked) w.push(`<div class="alert"><ha-icon icon="mdi:alert"></ha-icon><span>Hay una pieza en la placa: HA rechazará esta petición hasta que la retires.</span></div>`);
+    if (this._decideError) w.push(`<div class="alert" role="alert"><ha-icon icon="mdi:alert-circle"></ha-icon>
+      <span>No se pudo ${{ approve: "aprobar", reject: "rechazar" }[this._decideError.decision] || "cambiar el ajuste"}: ${this.esc(this._decideError.msg)}. Inténtalo de nuevo.</span></div>`);
+    if (!can) w.push(`<div class="note"><ha-icon icon="mdi:account-lock-outline"></ha-icon><span>Esta petición la aprueba o rechaza otra persona.</span></div>`);
+    const wh = w.join("");
+    if ($.rwarn._h !== wh) { $.rwarn.innerHTML = wh; $.rwarn._h = wh; }
+
+    // Botones
+    $.rbtns.hidden = !can;
+    const armed = this._armed === "approve";
+    const d = this._deciding && this._deciding.decision;
+    $.reject.hidden = armed;
+    $.rcancel.hidden = !armed;
+    $.reject.disabled = !!d;
+    $.approve.disabled = !!d || blocked;
+    $.reject.lastElementChild.textContent = d === "reject" ? "Rechazando…" : "Rechazar";
+    $.approveTxt.textContent = d === "approve" ? A.busy : armed ? A.yes : "Aprobar";
+    $.approve.classList.toggle("primary", !A.danger);
+    $.approve.classList.toggle("danger", !!A.danger);
+    $.approve.classList.toggle("armed", armed && !!A.danger);
+    $.rconfirm.textContent = armed ? this._armText : "";
+    const sumEmpty = !k.length && !extra.length;
+    $.req.querySelector(".rsum").hidden = sumEmpty;
+    this._areas($.req, "head", [["trays", compact ? null : $.req.querySelector(".rtrays")], ["sum", $.req.querySelector(".rsum")], ["adj", compact ? null : $.radj],
+      ["warn", $.rwarn.innerHTML ? $.rwarn : null], ["btns", $.rbtns], ["confirm", $.rconfirm]]);
+  }
+  _approveText(req) {
+    const f = req.file ? `«${req.file}»` : "";
+    switch (req.action) {
+      case "request_print": {
+        const lev = this.raw("jobLeveling") === "on" ? "con nivelado" : "sin nivelado";
+        const sp = this.raw("jobSpeed"), spd = sp && !NO_VALUE.includes(sp) ? `velocidad ${SPEED[sp] || sp}` : "";
+        const li = this.raw("jobLight") === "on" ? "luz encendida" : "luz apagada";
+        return `¿Imprimir ${f || "el fichero"} (${[lev, spd, li].filter(Boolean).join(", ")})? Empieza en cuanto confirmes.`;
+      }
+      case "request_preheat": return "¿Precalentar la impresora?";
+      case "request_resume": return `¿Reanudar ${f || "la impresión"}?`;
+      case "request_stop": return `¿Parar ${f || "la impresión"}? No se puede reanudar después.`;
+      default: return "¿Aprobar la petición?";
+    }
+  }
+  _switch(btn, key, lock) {
+    const v = this.raw(key);
+    const exists = !!this.st(key) && v !== "unavailable";
+    btn.hidden = !exists;
+    btn.setAttribute("aria-checked", String(v === "on"));
+    const busy = !!this._busy[key];
+    btn.disabled = lock || busy;
+    btn.setAttribute("aria-busy", String(busy));
+  }
+  _renderSpeed(lock) {
+    const st = this.st("jobSpeed");
+    const wrap = this.$.seg.parentElement;
+    wrap.hidden = !st || st.state === "unavailable";
+    if (wrap.hidden) return;
+    const opts = Array.isArray(st.attributes.options) && st.attributes.options.length ? st.attributes.options : Object.keys(SPEED);
+    const sig = opts.join("|");
+    if (this.$.seg._sig !== sig) {
+      this.$.seg.innerHTML = opts.map((o) => `<button type="button" data-opt="${this.esc(o)}">${this.esc(SPEED[o] || o)}</button>`).join("");
+      this.$.seg._sig = sig;
+    }
+    const busy = !!this._busy.jobSpeed;
+    this.$.seg.querySelectorAll("button").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.dataset.opt === st.state));
+      b.disabled = lock || busy;
+    });
+  }
+  _toggle(key) {
+    const from = this.raw(key);
+    this._busy[key] = { from, until: Date.now() + 5000 };
+    this._render();
+    this.call("input_boolean", from === "on" ? "turn_off" : "turn_on", { entity_id: this.id(key) })
+      .catch((e) => { delete this._busy[key]; this._decideError = { decision: "adjust", rid: (this._request() || {}).rid, msg: this.errMsg(e) }; this._render(); });
+    setTimeout(() => this._render(), 5100);
+  }
+  _speed(option) {
+    if (option === this.raw("jobSpeed")) return;
+    this._busy.jobSpeed = { from: this.raw("jobSpeed"), until: Date.now() + 5000 };
+    this._render();
+    this.call("input_select", "select_option", { entity_id: this.id("jobSpeed"), option })
+      .catch((e) => { delete this._busy.jobSpeed; this._decideError = { decision: "adjust", rid: (this._request() || {}).rid, msg: this.errMsg(e) }; this._render(); });
+    setTimeout(() => this._render(), 5100);
+  }
+  _decide(decision) {
+    const req = this._request();
+    if (!req || this._deciding) return;
+    // Al aprobar se usa el id que se estaba confirmando: si la petición ha cambiado entre medias, no se aprueba otra
+    const rid = decision === "approve" ? this._armedRid : req.rid;
+    this._disarm();
+    if (!rid || rid !== req.rid) return;
+    this._decideError = null;
+    this._deciding = { decision, rid, until: Date.now() + 15000 };
+    this._render();
+    const [domain, service] = this.id("decide").split(".");
+    this.call(domain, service, { rid, decision }).catch((e) => {
+      this._deciding = null;
+      this._decideError = { decision, rid, msg: this.errMsg(e) };
+      this._render();
+    });
+    setTimeout(() => this._render(), 15100);
+  }
+
+  /* ----- Confirmaciones (Parar, Aprobar, Pieza retirada): primer clic pide confirmación, el segundo la da ----- */
+  _confirmOr(kind, run) {
+    if (this._armed !== kind) {
+      this._disarm();
+      const req = this._request();
+      if (kind === "approve" && !req) return;
+      this._armed = kind;
+      this._armedAt = Date.now();
+      this._armedRid = req && req.rid;
+      this._armText = kind === "approve" ? this._approveText(req)
+        : kind === "removed" ? "¿Has retirado la pieza y la placa está libre? Después HA ya deja imprimir otra vez."
+        : this.has("file") ? `¿Parar «${this.raw("file")}»? No se puede reanudar después.` : "¿Parar la impresión? No se puede reanudar después.";
+      this._t = setTimeout(() => this._disarm(), kind === "stop" ? 6000 : 10000);
+      this._render();
+      this._cancelOf(kind).focus();   // el foco, en la opción segura
+      return;
+    }
+    if (Date.now() - this._armedAt < 600) return;   // un doble clic no confirma
+    run();
+  }
+  _cancelOf(kind) { return { stop: this.$.cancel, approve: this.$.rcancel, removed: this.$.mcancel }[kind]; }
+  _mainOf(kind) { return { stop: this.$.stop, approve: this.$.approve, removed: this.$.removed }[kind]; }
+  _disarm() {
+    if (!this.$ || !this._armed) return;
+    clearTimeout(this._t);
+    const kind = this._armed;
+    const refocus = this.shadowRoot.activeElement === this._cancelOf(kind);
+    this._armed = null;
+    this._render();
+    if (refocus && !this._mainOf(kind).disabled) this._mainOf(kind).focus();
+  }
+
+  /* ----- Impresión en marcha o pieza por retirar ----- */
+  _renderBody(s, removal) {
+    const $ = this.$;
     const cover = this.st("cover");
     const pic = cover && !NO_VALUE.includes(cover.state) && cover.attributes.entity_picture;
-    this._fill(pic, s);
-    this.$.file.textContent = this.has("file") ? this.raw("file") : "Sin fichero";
+    this._fill(pic, s, removal);
+    $.file.textContent = this.has("file") ? this.raw("file") : (this._job() || { sum: {} }).sum.file || "Sin fichero";
+    $.pctwrap.hidden = removal;
     const pct = this.num("progress");
-    this.$.p.textContent = pct !== null ? `${Math.round(pct)} %` : "—";
-    this.$.bar.style.width = `${Math.max(0, Math.min(100, pct || 0))}%`;
-    this.$.barWrap.setAttribute("aria-valuenow", String(Math.round(pct || 0)));
-    this.$.lay.textContent = this.has("layers") && this.num("layers") > 0 ? `Capa ${this.raw("layer")} de ${this.raw("layers")}` : "";
-    this.$.kpis.innerHTML = this.kpis([
+    $.p.textContent = pct !== null ? `${Math.round(pct)} %` : "—";
+    $.bar.style.width = `${Math.max(0, Math.min(100, pct || 0))}%`;
+    $.barWrap.setAttribute("aria-valuenow", String(Math.round(pct || 0)));
+    $.lay.textContent = this.has("layers") && this.num("layers") > 0 ? `Capa ${this.raw("layer")} de ${this.raw("layers")}` : "";
+    $.kpis.innerHTML = this.kpis(removal ? [
+      ["mdi:timer-outline", "Ha tardado", this.esc(this.dur("elapsed"))],
+      ["mdi:layers-triple", "Capas", this.has("layers") && this.num("layers") > 0 ? `${this.esc(this.raw("layer"))}<small> / ${this.esc(this.raw("layers"))}</small>` : "—"],
+      ["mdi:flag-checkered", "Terminó", this.esc(this._end())],
+      ["mdi:weight-gram", "Filamento", this.esc(this._grams())],
+    ] : [
       ["mdi:timer-outline", "Llevamos", this.esc(this.dur("elapsed"))],
       ["mdi:timer-sand", "Queda", this.esc(this.dur("remaining"))],
       ["mdi:flag-checkered", "Termina", this.esc(this._end())],
-      ["mdi:weight-gram", "Filamento", this.esc(this.fmt("filament"))],
+      ["mdi:weight-gram", "Filamento", this.esc(this._grams())],
     ]);
+    this._renderJob();
+    this._renderRemoval(removal);
 
+    // Pausar / reanudar / parar (no en la retirada)
+    $.btns.hidden = removal;
+    if (removal) { $.confirm.textContent = ""; this._bodyAreas(); return; }
     const active = ACTIVE.includes(s);
     const paused = PAUSED.includes(s);
     const pend = this._pending && this._pending.key;
-    this.$.pause.hidden = paused || this._armed;
-    this.$.resume.hidden = !paused || this._armed;
-    this.$.cancel.hidden = !this._armed;
-    this.$.pause.disabled = !!pend || !active || this.raw("pause") === "unavailable";
-    this.$.resume.disabled = !!pend || s === "pausing" || this.raw("resume") === "unavailable";
-    this.$.pause.lastElementChild.textContent = pend === "pause" ? "Pausando…" : "Pausar";
-    this.$.resume.lastElementChild.textContent = pend === "resume" ? "Reanudando…" : "Reanudar";
+    const armed = this._armed === "stop";
+    $.pause.hidden = paused || armed;
+    $.resume.hidden = !paused || armed;
+    $.cancel.hidden = !armed;
+    $.pause.disabled = !!pend || !active || this.raw("pause") === "unavailable";
+    $.resume.disabled = !!pend || s === "pausing" || this.raw("resume") === "unavailable";
+    $.pause.lastElementChild.textContent = pend === "pause" ? "Pausando…" : "Pausar";
+    $.resume.lastElementChild.textContent = pend === "resume" ? "Reanudando…" : "Reanudar";
     const canStop = active || s === "error";   // en error también se puede parar (con confirmación)
-    this.$.stop.disabled = !canStop || this.raw("stop") === "unavailable" || pend === "stop";
-    if (pend === "stop") this.$.stopTxt.textContent = "Parando…";
-    else if (!this._armed) this.$.stopTxt.textContent = "Parar";
-    if (!canStop && this._armed) this._disarm();
+    $.stop.disabled = !canStop || this.raw("stop") === "unavailable" || pend === "stop";
+    $.stop.classList.toggle("armed", armed);
+    $.stopTxt.textContent = pend === "stop" ? "Parando…" : armed ? "Sí, parar" : "Parar";
+    $.confirm.textContent = armed ? this._armText : "";
+    this._bodyAreas();
   }
+  _bodyAreas() {
+    const $ = this.$;
+    this._areas($.body, "info", [["rm", $.rm], ["kpis", $.kpis], ["btns", $.btns], ["confirm", $.confirm], ["job", $.job]]);
+  }
+  /* Gramos del sensor de filamento, con su unidad (la integración no siempre la trae) */
+  _grams() {
+    const v = this.num("filament");
+    if (v === null) return "—";
+    const u = (this.st("filament").attributes || {}).unit_of_measurement || "g";
+    return `${this.loc(v, 1)} ${u}`;
+  }
+  _renderJob() {
+    const job = this._job();
+    this.$.job.hidden = !job;
+    if (!job) return;
+    const th = this.trayList(job.trays);
+    this.$.jobTrays.hidden = !job.trays.length;
+    if (this.$.jobTrays._h !== th) { this.$.jobTrays.innerHTML = th; this.$.jobTrays._h = th; }
+    const { sum } = job;
+    const f = [];
+    if (sum.time) f.push(["Tiempo previsto", this.approxTxt(sum.time, this.minutes(sum.time.v))]);
+    if (sum.grams) f.push(["Filamento previsto", this.approxTxt(sum.grams, `${this.loc(sum.grams.v, 1)} g`)]);
+    if (sum.cost) f.push(["Coste previsto", this.approxTxt(sum.cost, `${this.loc(sum.cost.v, 2, 2)} €`)]);
+    const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
+    for (const [k, v] of sum.pairs) f.push([cap(k), /^velocidad$/i.test(k) ? SPEED[v] || v : cap(v)]);
+    if (sum.rest.length) f.push(["Además", sum.rest.join(" · ")]);
+    this.$.facts.innerHTML = f.map(([k, v]) => `<div><dt>${this.esc(k)}</dt><dd>${this.esc(v)}</dd></div>`).join("");
+  }
+  _renderRemoval(removal) {
+    const $ = this.$;
+    $.rm.hidden = !removal;
+    if (!removal) return;
+    const phase = this.raw("jobPhase"), ready = phase === "ready_to_remove";
+    const bed = this.num("bed"), lim = this.num("jobRemovalBed");
+    const t = (v) => `${Math.round(v)} °C`;
+    $.rm.classList.toggle("ready", ready);
+    $.rmIcon.setAttribute("icon", ready ? "mdi:check-circle-outline" : "mdi:thermometer-chevron-down");
+    if (ready) {
+      $.rmt.textContent = "Lista para retirar";
+      $.rms.textContent = bed !== null ? `Cama a ${t(bed)}.` : "";
+    } else {
+      $.rmt.textContent = bed !== null && lim !== null ? `Enfriando: cama ${t(bed)} → sacar por debajo de ${t(lim)}`
+        : lim !== null ? `Enfriando: sacar por debajo de ${t(lim)}` : "Enfriando la cama";
+      $.rms.textContent = "Espera a que la cama se enfríe para despegar la pieza sin forzarla.";
+    }
+    const r = this.text("jobResult");
+    $.rmw.textContent = r === "stopped" ? "Se paró antes de acabar: revisa y limpia la placa."
+      : r === "error" ? "Acabó con un error: revisa y limpia la placa." : "";
+    // «Pieza retirada»: mismas personas que Aprobar
+    const can = this.canDecide();
+    const armed = this._armed === "removed";
+    $.rmBtns.hidden = !can || !this.st("partRemoved");
+    $.rmBtns.classList.toggle("single", !armed);
+    $.mcancel.hidden = !armed;
+    $.removed.disabled = !!this._removing;
+    $.removedTxt.textContent = this._removing ? "Avisando a HA…" : armed ? "Sí, ya está retirada" : "Pieza retirada";
+    $.mconfirm.textContent = armed ? this._armText
+      : this._removeError ? `No se pudo avisar a HA: ${this._removeError}. Inténtalo de nuevo.` : "";
+  }
+  _partRemoved() {
+    this._disarm();
+    this._removeError = null;
+    this._removing = { until: Date.now() + 15000 };
+    this._render();
+    const [domain, service] = this.id("partRemoved").split(".");
+    this.call(domain, service, {}).catch((e) => { this._removing = null; this._removeError = this.errMsg(e); this._render(); });
+    setTimeout(() => { if (this._removing && Date.now() > this._removing.until) { this._removing = null; this._render(); } }, 15100);
+  }
+
   /* Relleno por capas: la miniatura se parte en total_layers franjas y se colorean, de abajo arriba,
-     las ya impresas (hasta current_layer). Preparándose (activa y sin capa todavía): completa. */
-  _fill(pic, s) {
+     las ya impresas (hasta current_layer). Preparándose (activa y sin capa todavía) o terminada: completa. */
+  _fill(pic, s, done) {
     const total = this.num("layers"), layer = this.num("layer");
-    const known = total > 0 && layer !== null && layer > 0;
+    const known = !done && total > 0 && layer !== null && layer > 0;
     const preparing = ACTIVE.includes(s) && !known;
     const frac = known ? Math.max(0, Math.min(1, Math.round(layer) / Math.round(total))) : 1;
     // Las capas se reparten en la altura de la pieza dentro de la miniatura, no en la del cuadro entero
@@ -557,7 +1142,7 @@ class CentauriImpresionCard extends CentauriBase {
     // El error se guarda en el estado de la tarjeta para que lo pinte _render (y sobreviva a los siguientes)
     Promise.resolve().then(() => this.press(key)).catch((e) => {
       this._pending = null;
-      this._sendError = { key, from, msg: String((e && e.message) || e || "error desconocido").replace(/\.$/, "") };
+      this._sendError = { key, from, msg: this.errMsg(e) };
       this._render();
     });
     clearTimeout(this._pt);
@@ -568,42 +1153,14 @@ class CentauriImpresionCard extends CentauriBase {
     if (!s || NO_VALUE.includes(s.state)) return "—";
     const d = new Date(s.state);
     if (isNaN(d)) return this.fmt("end");
-    const lang = this._hass.locale?.language || "es";
+    const lang = this.lang();
     const time = d.toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });
     const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
     const days = Math.round((day(d) - day(new Date())) / 86400000);
     if (days === 0) return time;
     if (days === 1) return `mañana ${time}`;
+    if (days === -1) return `ayer ${time}`;
     return `${d.toLocaleDateString(lang, { day: "numeric", month: "short" })} ${time}`;
-  }
-  _stop() {
-    if (!this._armed) {
-      this._armed = true;
-      this._armedAt = Date.now();
-      this.$.stop.classList.add("armed");
-      this.$.stopTxt.textContent = "Sí, parar";
-      this.$.confirm.textContent = this.has("file")
-        ? `¿Parar «${this.raw("file")}»? No se puede reanudar después.`
-        : "¿Parar la impresión? No se puede reanudar después.";
-      this._t = setTimeout(() => this._disarm(), 6000);
-      this._render();
-      this.$.cancel.focus();   // el foco, en la opción segura
-      return;
-    }
-    if (Date.now() - this._armedAt < 600) return;   // un doble clic no confirma
-    this._disarm();
-    this._send("stop");
-  }
-  _disarm() {
-    if (!this.$) return;
-    clearTimeout(this._t);
-    const was = this._armed;
-    const refocus = was && this.shadowRoot.activeElement === this.$.cancel;
-    this._armed = false;
-    this.$.stop.classList.remove("armed");
-    this.$.confirm.textContent = "";
-    if (was) this._render();
-    if (refocus) this.$.stop.focus();
   }
 }
 
@@ -614,7 +1171,7 @@ customElements.define("centauri-impresion-card", CentauriImpresionCard);
 window.customCards = window.customCards || [];
 window.customCards.push(
   { type: "centauri-estado-card", name: "Centauri · Estado", description: "Cámara y datos principales de la Centauri Carbon 2" },
-  { type: "centauri-canvas-card", name: "Centauri · CANVAS", description: "Bandejas A1–A4 con su color y material" },
-  { type: "centauri-impresion-card", name: "Centauri · Impresión", description: "Impresión en curso: progreso, tiempos y controles" },
+  { type: "centauri-canvas-card", name: "Centauri · CANVAS", description: "Bandejas A1–A4 con su color, material y precio" },
+  { type: "centauri-impresion-card", name: "Centauri · Impresión", description: "Impresión en curso, peticiones pendientes de OK y retirada de la pieza" },
 );
 console.info(`%c CENTAURI-CARD %c ${CENTAURI_VERSION} `, "background:#3f51b5;color:#fff", "background:#ddd;color:#000");
