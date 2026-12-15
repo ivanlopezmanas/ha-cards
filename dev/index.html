@@ -57,13 +57,13 @@
 </header>
 <main>
   <section><h2>Estado</h2><div class="row" data-card="centauri-estado-card"
-    data-scns="printing:Imprimiendo (con la línea de info),paused:En pausa,idle:Lista (en reposo; USB no),noinfo:Imprimiendo con show_info: false,error:Error,offline:Desconectada,nodata:Sin datos (prefix mal)"></div></section>
+    data-scns="printing:Imprimiendo (con la línea de info),parpadeo:Precalentando con estado_de_impresion que parpadea a idle cada 2 s,paused:En pausa,idle:Lista (en reposo; USB no),noinfo:Imprimiendo con show_info: false,error:Error,offline:Desconectada,nodata:Sin datos (prefix mal)"></div></section>
   <section><h2>CANVAS</h2><div class="row" data-card="centauri-canvas-card"
     data-scns="printing:4 bandejas con precio €/kg (A3 en uso; las mismas de las peticiones),canvasoff:CANVAS no conectada (A4 vacía),nodata:Sin datos (prefix mal)"></div></section>
   <section><h2>Impresión a dos columnas · peticiones, trabajo aprobado y retirada</h2><div class="row wide" data-card="centauri-impresion-card" data-idpre="impresion2"
     data-scns="req1:Petición de imprimir (1 bandeja),req4:Petición de imprimir (4 bandejas; coste ≈),reqpreheat:Petición de precalentar (impresora en reposo),reqstop:Petición de parar (imprimiendo con trabajo aprobado),reqresume:Petición de reanudar (en pausa),job:Imprimiendo con trabajo aprobado,jobcut:Trabajo con resumen recortado a 255 (fichero largo),cooling:Acabada y enfriando (cama 41 °C; límite 30 °C),ready:Lista para retirar (28 °C),rmstopped:Parada y lista para retirar (revisar la placa),rmerror:Acabó con error y enfriando,rmunknown:Lista para retirar con resultado desconocido,plate:Petición de imprimir con la placa ocupada,noapprover:Petición vista por quien no decide (approvers)"></div></section>
   <section><h2>Impresión a una columna · peticiones, trabajo aprobado y retirada</h2><div class="row" data-card="centauri-impresion-card"
-    data-scns="req1:Petición de imprimir (1 bandeja),req4:Petición de imprimir (4 bandejas; coste ≈),reqpreheat:Petición de precalentar,reqstop:Petición de parar (imprimiendo),reqresume:Petición de reanudar (en pausa),job:Imprimiendo con trabajo aprobado,jobcut:Resumen recortado a 255,cooling:Acabada y enfriando,ready:Lista para retirar,rmstopped:Parada y lista para retirar,rmerror:Acabó con error y enfriando,rmunknown:Resultado desconocido,plate:Petición con la placa ocupada,noapprover:Petición vista por quien no decide,notowner:HA responde not_owner al decidir,sinpeticion:Sin petición y en reposo (se oculta: aquí no debe verse nada)"></div></section>
+    data-scns="parpadeo:Precalentando/nivelando con estado_de_impresion que parpadea a idle cada 2 s (no debe ocultarse ni decir «Lista»),covunknown:Miniatura en unknown con entity_picture que carga,covfail:Miniatura en unknown con entity_picture que falla,req1:Petición de imprimir (1 bandeja),req4:Petición de imprimir (4 bandejas; coste ≈),reqpreheat:Petición de precalentar,reqstop:Petición de parar (imprimiendo),reqresume:Petición de reanudar (en pausa),job:Imprimiendo con trabajo aprobado,jobcut:Resumen recortado a 255,cooling:Acabada y enfriando,ready:Lista para retirar,rmstopped:Parada y lista para retirar,rmerror:Acabó con error y enfriando,rmunknown:Resultado desconocido,plate:Petición con la placa ocupada,noapprover:Petición vista por quien no decide,notowner:HA responde not_owner al decidir,sinpeticion:Sin petición y en reposo (se oculta: aquí no debe verse nada)"></div></section>
   <section><h2>Impresión a dos columnas · relleno</h2><div class="row wide" data-card="centauri-impresion-card" data-idpre="impresion2"
     data-scns="printing:Relleno al 42 % (capa 130 de 310),prep:Preparándose (capa 0: miniatura completa),p30:Relleno al 30 %,p70:Relleno al 70 %,p100:Relleno al 100 %,nocover:Sin miniatura (42 %)"></div></section>
   <section><h2>Impresión a una columna</h2><div class="row" data-card="centauri-impresion-card"
@@ -273,6 +273,11 @@ const SCN = {
   prep: () => ({ ...layerScn(0, 0, "preheating")(), [`sensor.${P}_current_print_time`]: S("2", { unit_of_measurement: "min" }) }),
   p30: layerScn(93, 30), p70: layerScn(217, 70), p100: layerScn(310, 100),
   nocover: () => ({ ...layerScn(130, 42)(), [`image.${P}_cover_image`]: S("unknown") }),
+  // La CC2 en precalentado/nivelado: estado_actual fijo en printing y estado_de_impresion que va y viene a idle
+  parpadeo: () => ({ ...layerScn(0, 0, "preheating")(), [`sensor.${P}_current_print_time`]: S("1", { unit_of_measurement: "min" }) }),
+  // Miniatura con el estado en unknown: la integración solo la rellena cuando alguien la pide
+  covunknown: () => ({ ...layerScn(130, 42)(), [`image.${P}_cover_image`]: S("unknown", { entity_picture: COVER_IMG }) }),
+  covfail: () => ({ ...layerScn(130, 42)(), [`image.${P}_cover_image`]: S("unknown", { entity_picture: "/api/image_proxy/image.ejemplo_cover_image?token=ejemplo" }) }),
   noinfo: () => layerScn(130, 42)(),
   paused: () => ({ ...printing(), [`sensor.${P}_estado_de_impresion`]: S("paused"), [`light.${P}_chamber_light`]: S("off") }),
   idle: () => ({ ...printing(), ...idleOver() }),
@@ -310,7 +315,7 @@ const SCN = {
 };
 
 /* Traducciones de ejemplo (en HA las pone la integración) */
-const TR = { printing: "Imprimiendo", idle: "Inactivo", preheating: "Precalentando", paused: "En pausa", pausing: "Pausando", resuming: "Reanudando",
+const TR = { printing: "Imprimiendo", idle: "Inactivo", preheating: "Precalentando", leveling: "Nivelando", paused: "En pausa", pausing: "Pausando", resuming: "Reanudando",
              complete: "Completada", stopped: "Detenida", error: "Error", filament_runout: "Se ha acabado el filamento" };
 function makeHass(states, el) {
   const hass = {
@@ -392,6 +397,13 @@ document.querySelectorAll("[data-card]").forEach((row) => {
                    ...(scn === "noinfo" ? { show_info: false } : {}),
                    ...(scn === "noapprover" ? { approvers: ["usr_otra_persona"] } : {}) });
     el.hass = makeHass(SCN[scn](), el);
+    if (scn === "parpadeo") {
+      // Secuencia como la del logbook real: idle, preheating, idle, printing, idle, leveling…
+      const seq = ["idle", "preheating", "idle", "leveling", "idle", "preheating"];
+      let k = 0;
+      setInterval(() => { k = (k + 1) % seq.length;
+        el.hass = makeHass({ ...el._hass.states, [`sensor.${P}_estado_de_impresion`]: S(seq[k]) }, el); }, 2000);
+    }
   }
 });
 </script>

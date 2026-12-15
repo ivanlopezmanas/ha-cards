@@ -18,7 +18,7 @@
  * rechaza peticiones ya validadas por HA.
  */
 
-const CENTAURI_VERSION = "0.3.0";
+const CENTAURI_VERSION = "0.3.1";
 
 const ENT = {
   status: "sensor.{p}_estado_de_impresion",
@@ -193,10 +193,28 @@ class CentauriBase extends HTMLElement {
     return `<div class="note"><ha-icon icon="mdi:help-circle-outline"></ha-icon><span>No encuentro <code>${this.esc(this.id("status"))}</code>.
       Revisa la opción <code>prefix</code> de la tarjeta.</span></div>`;
   }
-  /* Texto del estado; «idle» se lee mejor como «Lista» que como el «Inactivo» de HA */
-  statusText(fallback = "—") { return this.raw("status") === "idle" ? "Lista" : this.fmt("status", fallback); }
-  statusChip() {
+  /* Estado de impresión «efectivo». Con la CC2, durante el precalentado y el nivelado
+     sensor.*_estado_de_impresion parpadea a idle cada pocos segundos mientras sensor.*_estado_actual sigue
+     en printing. Un idle (o sin valor) mientras la máquina imprime, o con el trabajo de HA en fase printing,
+     no cuenta: se usa el último estado activo visto (o «printing» si todavía no se ha visto ninguno). */
+  status() {
     const s = this.raw("status");
+    const busy = this.raw("machine") === "printing" || this.raw("jobPhase") === "printing";
+    if (ACTIVE.includes(s)) { this._lastActive = s; return s; }
+    if (busy && (s === "idle" || NO_VALUE.includes(s))) return this._lastActive || "printing";
+    if (!busy) this._lastActive = null;
+    return s;
+  }
+  /* Texto del estado; «idle» se lee mejor como «Lista» que como el «Inactivo» de HA */
+  statusText(fallback = "—") {
+    const eff = this.status(), st = this.st("status");
+    if (eff === "idle") return "Lista";
+    if (!st || eff === st.state) return this.fmt("status", fallback);
+    try { if (this._hass.formatEntityState) return this._hass.formatEntityState({ ...st, state: eff }); } catch (e) { /* versión antigua de HA */ }
+    return eff;
+  }
+  statusChip() {
+    const s = this.status();
     if (this.missing()) return `<span class="chip">Sin datos</span>`;
     if (this.offline()) return `<span class="chip bad">Desconectada</span>`;
     if (s === "error") return `<span class="chip bad">${this.esc(this.statusText())}</span>`;
@@ -355,7 +373,7 @@ class CentauriEstadoCard extends CentauriBase {
       ["mdi:radiator", "Cama", this.temp("bed", "bedTarget")],
       ["mdi:home-thermometer", "Interior", this.temp("box")],
     ];
-    if (!ACTIVE.includes(this.raw("status"))) { this.$.kpis.innerHTML = this.kpis(temps); return; }
+    if (!ACTIVE.includes(this.status())) { this.$.kpis.innerHTML = this.kpis(temps); return; }
     const pct = this.num("progress");
     this.$.kpis.innerHTML = this.kpis([
       ["mdi:percent", "Progreso", pct !== null ? `${Math.round(pct)}<small> %</small>` : "—"],
@@ -774,7 +792,7 @@ class CentauriImpresionCard extends CentauriBase {
   _render() {
     if (!this._hass || !this._config) return;
     if (!this._built) this._build();
-    const s = this.raw("status");
+    const s = this.status();
     const now = Date.now();
     if (this._pending && (s !== this._pending.from || now > this._pending.until)) this._pending = null;
     if (this._sendError && s !== this._sendError.from) this._sendError = null;
@@ -1071,9 +1089,7 @@ class CentauriImpresionCard extends CentauriBase {
   /* ----- Impresión en marcha o pieza por retirar ----- */
   _renderBody(s, removal) {
     const $ = this.$;
-    const cover = this.st("cover");
-    const pic = cover && !NO_VALUE.includes(cover.state) && cover.attributes.entity_picture;
-    this._fill(pic, s, removal);
+    this._fill(this._cover(), s, removal);
     $.file.innerHTML = this.fileHtml(this.has("file") ? this.raw("file") : (this._job() || { sum: {} }).sum.file || "Sin fichero");
     $.pctwrap.hidden = removal;
     const pct = this.num("progress");
@@ -1213,6 +1229,29 @@ class CentauriImpresionCard extends CentauriBase {
   /* Dónde empieza y acaba la pieza en la miniatura (fracción de la altura del cuadro, con
      background-size: contain). Se mide una vez por imagen; mientras tanto, o si no se puede
      leer la imagen, se usa el cuadro entero. */
+  /* URL de la miniatura. La integración solo rellena la imagen cuando alguien la pide, así que con el
+     estado en «unknown» y entity_picture presente la tarjeta la pide igualmente (precarga). Si carga, se
+     pinta; si falla, «Sin miniatura» y se vuelve a intentar como pronto a los 30 s o al cambiar de capa o
+     de URL, siempre al repintar (sin temporizadores). Solo se llama con la impresión o la retirada a la vista. */
+  _cover() {
+    const cover = this.st("cover");
+    const url = cover && cover.attributes && cover.attributes.entity_picture;
+    if (!url || cover.state === "unavailable") return null;
+    if (!NO_VALUE.includes(cover.state)) return url;
+    this._probes = this._probes || new Map();
+    const layer = this.raw("layer");
+    let p = this._probes.get(url);
+    if (p && p.ok) return url;
+    if (p && (p.ok === null || (Date.now() - p.at < 30000 && p.layer === layer))) return null;   // cargando, o falló hace poco
+    if (this._probes.size > 8) this._probes.clear();   // la URL cambia con el token de HA
+    p = { ok: null, at: Date.now(), layer };
+    this._probes.set(url, p);
+    const img = new Image();
+    img.onload = () => { p.ok = true; if (this._hass) this._render(); };
+    img.onerror = () => { p.ok = false; p.at = Date.now(); };
+    img.src = url;
+    return null;
+  }
   _bounds(url) {
     this._bbox = this._bbox || new Map();
     if (this._bbox.has(url)) return this._bbox.get(url);
@@ -1248,7 +1287,7 @@ class CentauriImpresionCard extends CentauriBase {
     return null;
   }
   _send(key) {
-    const from = this.raw("status");
+    const from = this.status();
     this._sendError = null;
     this._pending = { key, from, until: Date.now() + 15000 };
     this._render();

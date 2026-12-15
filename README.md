@@ -107,6 +107,22 @@ salir del campo o con Intro y lo confirma debajo («Guardado: 24,5 €/kg»; si 
 redondeado al paso, lo dice). Un valor que no es un número o queda fuera de rango
 no se guarda: el campo queda marcado con el motivo. Sin el helper, el campo no sale.
 
+### Estado de la impresión y miniatura
+
+- **Parpadeo del estado.** Con la CC2, durante el precalentado y el nivelado,
+  `sensor.<prefix>_estado_de_impresion` vuelve a `idle` cada pocos segundos mientras
+  `sensor.<prefix>_estado_actual` sigue en `printing`. Las tarjetas no hacen caso de
+  ese `idle` (ni de un estado sin valor) mientras `estado_actual` esté en `printing`
+  o `input_select.printer3d_job_phase` en `printing`. En ese caso enseñan el último
+  estado activo visto: Precalentando, Nivelando… La de impresión no se oculta y la
+  de Estado no pasa a «Lista».
+- **Miniatura en `unknown`.** La integración solo rellena la miniatura cuando
+  alguien la pide. Si `image.<prefix>_cover_image` está en `unknown` pero trae
+  `entity_picture`, la tarjeta de impresión la pide igualmente mientras hay
+  impresión o pieza por retirar. Si carga, la pinta. Si falla, enseña «Sin
+  miniatura» y lo vuelve a intentar como pronto a los 30 s, o al cambiar de capa
+  o de URL.
+
 ### Línea de información (Estado)
 
 - **Firmware:** el `sw_version` del dispositivo de la impresora, del registro de HA
